@@ -8,6 +8,7 @@ void start_kernel(void)
 	uart_puts("My Name is FanJiaYi\n");
 	uart_puts("My Name is LueShuWu\n");
 	uart_puts("My Name is RanZeyu\n");
+	uart_puts("My Name is YangXinYu\n");
 
 	while (1) {}; // stop here!
 }
