@@ -7,6 +7,7 @@ void start_kernel(void)
 	uart_puts("Hello, RVOS!\n");
 	uart_puts("My Name is FanJiaYi\n");
 	uart_puts("My Name is LueShuWu\n");
+	uart_puts("My Name is RanZeyu\n");
 
 	while (1) {}; // stop here!
 }
