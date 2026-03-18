@@ -34,13 +34,13 @@
 
 | 任务模块 | 提交编号 | 完成情况 |
 | :--- | :--- | :--- |
-| 基础框架 | aaac2cf | 完成 `chapter1/Makefile`、`platform.h` 和 `types.h`，建立第 1 次实验的编译与平台基础 |
-| 启动与内核主流程 | 0c04ba3 | 完成 `start.S` 启动入口，支持 hart 判断、栈初始化和跳转到内核 |
-| 启动与内核主流程 | d3bc2e8 | 完成 `uart.c` 串口驱动，实现 UART 初始化和轮询输出 |
-| 启动与内核主流程 | 1d43b77 | 完成 `kernel.c` 内核入口，输出 `Hello, RVOS!`，打通最小启动链路 |
-| 协作整合 | e035154 | 在个人分支中补充 `My Name is ZhouShiJun` 输出，完成组长个人内容提交 |
-| 协作整合 | 3e88e34 | 开始按 PR 流程合并成员分支，将姓名输出功能逐步并入 `master` |
-| 协作整合 | 4addce2 | 完成 `chapter1` 成员分支整合和最终验收，主线已包含全部组员输出 |
+| 基础框架 | b050d21 | 完成 `chapter1/Makefile`、`platform.h` 和 `types.h`，建立第 1 次实验的编译与平台基础 |
+| 启动与内核主流程 | ac4bf2b | 完成 `start.S` 启动入口，支持 hart 判断、栈初始化和跳转到内核 |
+| 启动与内核主流程 | d44cc2a | 完成 `uart.c` 串口驱动，实现 UART 初始化和轮询输出 |
+| 启动与内核主流程 | 011ac3a | 完成 `kernel.c` 内核入口，输出 `Hello, RVOS!`，打通最小启动链路 |
+| 协作整合 | 86aaabc | 在个人分支中补充 `My Name is ZhouShiJun` 输出，完成组长个人内容提交 |
+| 协作整合 | 06d8d46 | 开始按 PR 流程合并成员分支，将姓名输出功能逐步并入 `master` |
+| 协作整合 | 71f78f1 | 完成 `chapter1` 成员分支整合和最终验收，主线已包含全部组员输出 |
 
 ### 👤 范嘉毅（xrbs）
 
@@ -57,7 +57,7 @@
 
 | 任务模块 | 提交编号 | 完成情况 |
 | :--- | :--- | :--- |
-| 串口输出扩展 | 7458e7b | 在 `chapter1/kernel.c` 中新增 `My Name is FanJiaYi` 输出，完成个人标识接入 |
+| 串口输出扩展 | 02b199d | 在 `chapter1/kernel.c` 中新增 `My Name is FanJiaYi` 输出，完成个人标识接入 |
 
 ### 👤 杨沁雨（realyangqinyu）
 
@@ -74,7 +74,7 @@
 
 | 任务模块 | 提交编号 | 完成情况 |
 | :--- | :--- | :--- |
-| 串口输出扩展 | 9fcafb9 | 在 `chapter1/kernel.c` 中新增 `My Name is YangXinYu` 输出，完善串口横幅内容 |
+| 串口输出扩展 | 13f7ab5 | 在 `chapter1/kernel.c` 中新增 `My Name is YangXinYu` 输出，完善串口横幅内容 |
 
 ### 👤 吕书武（Kreap-0）
 
@@ -91,7 +91,7 @@
 
 | 任务模块 | 提交编号 | 完成情况 |
 | :--- | :--- | :--- |
-| 串口输出扩展 | bf48d4c | 在 `chapter1/kernel.c` 中新增 `My Name is LueShuWu` 输出，完成个人内容集成 |
+| 串口输出扩展 | 2f1aad4 | 在 `chapter1/kernel.c` 中新增 `My Name is LueShuWu` 输出，完成个人内容集成 |
 
 ### 👤 冉泽宇（wugengzhongshengqi）
 
@@ -108,4 +108,4 @@
 
 | 任务模块 | 提交编号 | 完成情况 |
 | :--- | :--- | :--- |
-| 串口输出扩展 | 0f986f5 | 在 `chapter1/kernel.c` 中新增 `My Name is RanZeyu` 输出，完成个人标识接入 |
+| 串口输出扩展 | 0e498d5 | 在 `chapter1/kernel.c` 中新增 `My Name is RanZeyu` 输出，完成个人标识接入 |
