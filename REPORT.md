@@ -17,7 +17,7 @@
 
 已完成 `chapter1` 的全部基础功能开发和组内协作集成。组长负责整体框架、启动流程、串口驱动、内核入口和分支整合，其他成员分别通过独立分支补充个人姓名输出，最终经多次合并后在 `master` 上形成完整结果。当前 `chapter1/kernel.c` 已能够依次输出 `Hello, RVOS!` 以及五位成员姓名，说明最小启动链路和串口输出流程已经打通。
 
-### 👤 ZhouShiJun（karanocave）
+### 👤 周士俊（karanocave）
 
 **✉️ 提交邮箱**：16198271+karanocave@user.noreply.gitee.com
 
@@ -42,7 +42,7 @@
 | 协作整合 | 3e88e34 | 开始按 PR 流程合并成员分支，将姓名输出功能逐步并入 `master` |
 | 协作整合 | 4addce2 | 完成 `chapter1` 成员分支整合和最终验收，主线已包含全部组员输出 |
 
-### 👤 FanJiaYi（xrbs）
+### 👤 范嘉毅（xrbs）
 
 **✉️ 提交邮箱**：602718064@qq.com
 
@@ -59,7 +59,7 @@
 | :--- | :--- | :--- |
 | 串口输出扩展 | 7458e7b | 在 `chapter1/kernel.c` 中新增 `My Name is FanJiaYi` 输出，完成个人标识接入 |
 
-### 👤 YangQinYu（realyangqinyu）
+### 👤 杨沁雨（realyangqinyu）
 
 **✉️ 提交邮箱**：yangqinyu171@outlook.com
 
@@ -76,7 +76,7 @@
 | :--- | :--- | :--- |
 | 串口输出扩展 | 9fcafb9 | 在 `chapter1/kernel.c` 中新增 `My Name is YangXinYu` 输出，完善串口横幅内容 |
 
-### 👤 LueShuWu（Kreap-0）
+### 👤 吕书武（Kreap-0）
 
 **✉️ 提交邮箱**：1493025761@qq.com
 
@@ -93,7 +93,7 @@
 | :--- | :--- | :--- |
 | 串口输出扩展 | bf48d4c | 在 `chapter1/kernel.c` 中新增 `My Name is LueShuWu` 输出，完成个人内容集成 |
 
-### 👤 RanZeyu（wugengzhongshengqi）
+### 👤 冉泽宇（wugengzhongshengqi）
 
 **✉️ 提交邮箱**：3338929584@qq.com
 
