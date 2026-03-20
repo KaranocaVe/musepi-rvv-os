@@ -89,12 +89,51 @@ static inline ptr_t block_next(ptr_t block)
 	return next;
 }
 
+static inline ptr_t block_prev(ptr_t block)
+{
+	if (block == g_heap_start) {
+		return 0;
+	}
+
+	uint32_t prev_size = *heap_word(block - BLOCK_TAG_SIZE) & ~BLOCK_USED_FLAG;
+
+	if (prev_size < BLOCK_OVERHEAD ||
+	    prev_size > (uint32_t)(block - g_heap_start)) {
+		return 0;
+	}
+
+	return block - prev_size;
+}
+
 static inline void block_write(ptr_t block, uint32_t size, int used)
 {
 	uint32_t tag = size | (used ? BLOCK_USED_FLAG : 0U);
 
 	*heap_word(block) = tag;
 	*heap_word(block + size - BLOCK_TAG_SIZE) = tag;
+}
+
+static inline int block_is_valid(ptr_t block)
+{
+	uint32_t tag;
+	uint32_t size;
+
+	if (block < g_heap_start || block + BLOCK_OVERHEAD > g_heap_end) {
+		return 0;
+	}
+
+	tag = block_tag(block);
+	size = tag & ~BLOCK_USED_FLAG;
+
+	if (size < BLOCK_OVERHEAD || (size & (KMALLOC_ALIGN - 1U)) != 0) {
+		return 0;
+	}
+
+	if (block + size > g_heap_end) {
+		return 0;
+	}
+
+	return *heap_word(block + size - BLOCK_TAG_SIZE) == tag;
 }
 
 static ptr_t find_fit(uint32_t required_size)
@@ -130,6 +169,29 @@ static void split_block(ptr_t block, uint32_t required_size)
 	}
 
 	block_write(block, current_size, 1);
+}
+
+static ptr_t coalesce_block(ptr_t block)
+{
+	ptr_t next = block_next(block);
+	ptr_t prev;
+
+	if (next && block_is_valid(next) && !block_is_used(next)) {
+		block_write(block, block_size(block) + block_size(next), 0);
+	}
+
+	prev = block_prev(block);
+	if (prev && block_is_valid(prev) && !block_is_used(prev)) {
+		block_write(prev, block_size(prev) + block_size(block), 0);
+		block = prev;
+	}
+
+	next = block_next(block);
+	if (next && block_is_valid(next) && !block_is_used(next)) {
+		block_write(block, block_size(block) + block_size(next), 0);
+	}
+
+	return block;
 }
 
 static inline struct PageMeta *page_meta_base(void)
@@ -236,9 +298,6 @@ void *kmalloc(size_t size)
 	return (void *)block_payload(block);
 }
 
-/*
- * 先保留一个最小的释放路径，后续再补双向合并和一致性校验。
- */
 void kfree(void *ptr)
 {
 	ptr_t payload = (ptr_t)ptr;
@@ -251,12 +310,13 @@ void kfree(void *ptr)
 	}
 
 	block = payload - BLOCK_TAG_SIZE;
-	if (!block_is_used(block)) {
+	if (!block_is_valid(block) || !block_is_used(block)) {
 		return;
 	}
 
 	size = block_size(block);
 	block_write(block, size, 0);
+	coalesce_block(block);
 }
 
 /*
