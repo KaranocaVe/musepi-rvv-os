@@ -298,9 +298,6 @@ void *kmalloc(size_t size)
 	return (void *)block_payload(block);
 }
 
-/*
- * 先保留一个最小的释放路径，后续再补双向合并和一致性校验。
- */
 void kfree(void *ptr)
 {
 	ptr_t payload = (ptr_t)ptr;
@@ -313,12 +310,13 @@ void kfree(void *ptr)
 	}
 
 	block = payload - BLOCK_TAG_SIZE;
-	if (!block_is_used(block)) {
+	if (!block_is_valid(block) || !block_is_used(block)) {
 		return;
 	}
 
 	size = block_size(block);
 	block_write(block, size, 0);
+	coalesce_block(block);
 }
 
 /*
