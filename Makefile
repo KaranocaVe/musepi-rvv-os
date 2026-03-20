@@ -15,19 +15,21 @@ OUTPUT_PATH = out
 
 SRCS_ASM = \
 	start.S \
+	mem.S \
 
 SRCS_C = \
 	kernel.c \
 	uart.c \
+	printf.c \
+	page.c \
 
 OBJS_ASM := $(addprefix ${OUTPUT_PATH}/, $(patsubst %.S, %.o, ${SRCS_ASM}))
-OBJS_C   := $(addprefix $(OUTPUT_PATH)/, $(patsubst %.c, %.o, ${SRCS_C}))
+OBJS_C   := $(addprefix ${OUTPUT_PATH}/, $(patsubst %.c, %.o, ${SRCS_C}))
 OBJS = ${OBJS_ASM} ${OBJS_C}
 
 ELF = ${OUTPUT_PATH}/os.elf
 BIN = ${OUTPUT_PATH}/os.bin
-
-LDFLAGS = -Ttext=0x80000000
+LDFLAGS = -T ${OUTPUT_PATH}/os.ld.generated
 
 .DEFAULT_GOAL := all
 all: ${OUTPUT_PATH} ${ELF}
@@ -36,6 +38,7 @@ ${OUTPUT_PATH}:
 	@${MKDIR} $@
 
 ${ELF}: ${OBJS}
+	${CC} -E -P -x c ${CFLAGS} os.ld > ${OUTPUT_PATH}/os.ld.generated
 	${CC} ${CFLAGS} ${LDFLAGS} -o ${ELF} $^
 	${OBJCOPY} -O binary ${ELF} ${BIN}
 

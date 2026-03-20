@@ -1,35 +1,40 @@
 #include "platform.h"
 
-	# size of each hart's stack is 1024 bytes
+	# 每个 hart 分配 1024 字节栈空间
 	.equ	STACK_SIZE, 1024
 
 	.global	_start
 
 	.text
 _start:
-	# park harts with id != 0
-	csrr	t0, mhartid		# read current hart id
-	mv	tp, t0			# keep CPU's hartid in its tp for later usage.
-	bnez	t0, park		# if we're not on the hart 0
-					# we park the hart
-	# Setup stacks, the stack grows from bottom to top, so we put the
-	# stack pointer to the very end of the stack range.
-	slli	t0, t0, 10		# shift left the hart id by 1024
-	la	sp, stacks + STACK_SIZE	# set the initial stack pointer
-					# to the end of the first stack space
-	add	sp, sp, t0		# move the current hart stack pointer
-					# to its place in the stack space
+	# 除 hart 0 外，其余 hart 先停在 park 循环里
+	csrr	t0, mhartid
+	mv	tp, t0
+	bnez	t0, park
 
-	j	start_kernel		# hart 0 jump to c
+	# 把 .bss 段清零，确保全局/静态未初始化变量符合 C 语义
+	la	a0, _bss_start
+	la	a1, _bss_end
+	bgeu	a0, a1, 2f
+1:
+	sw	zero, (a0)
+	addi	a0, a0, 4
+	bltu	a0, a1, 1b
+2:
+	# 栈从高地址向低地址增长，因此把 sp 放到各自栈顶
+	slli	t0, t0, 10
+	la	sp, stacks + STACK_SIZE
+	add	sp, sp, t0
+
+	j	start_kernel
 
 park:
 	wfi
 	j	park
 
-	# In the standard RISC-V calling convention, the stack pointer sp
-	# is always 16-byte aligned.
+	# RISC-V ABI 要求 sp 始终保持 16 字节对齐
 .balign 16
 stacks:
-	.skip	STACK_SIZE * MAXNUM_CPU # allocate space for all the harts stacks
+	.skip	STACK_SIZE * MAXNUM_CPU
 
-	.end				# End of file
+	.end

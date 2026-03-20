@@ -1,15 +1,18 @@
+#include "os.h"
+
+/*
+ * 这些初始化函数只在内核启动阶段调用一次，
+ * 因此只在当前文件中显式声明。
+ */
 extern void uart_init(void);
-extern void uart_puts(char *s);
+extern void page_init(void);
 
 void start_kernel(void)
 {
 	uart_init();
 	uart_puts("Hello, RVOS!\n");
-	uart_puts("My Name is FanJiaYi\n");
-	uart_puts("My Name is LueShuWu\n");
-	uart_puts("My Name is RanZeyu\n");
-	uart_puts("My Name is YangXinYu\n");
-	uart_puts("My Name is ZhouShiJun\n");
 
-	while (1) {}; // stop here!
+	page_init();
+
+	while (1) {}; // 停在这里，方便调试
 }
