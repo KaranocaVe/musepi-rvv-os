@@ -7,16 +7,16 @@
 #include "platform.h"
 #include "types.h"
 
-/* UART */
+/* 串口输出 */
 extern int uart_putc(char ch);
 extern void uart_puts(const char *s);
 
-/* printf */
+/* 格式化输出 */
 extern int printf(const char *fmt, ...);
 extern void panic(const char *message);
 
-/* 页式内存管理 */
-extern void *page_alloc(int npages);
-extern void page_free(void *p);
+/* 按字节粒度分配的内核堆 */
+extern void *kmalloc(size_t size);
+extern void kfree(void *p);
 
 #endif /* __OS_H__ */
