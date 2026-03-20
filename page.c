@@ -14,11 +14,18 @@ extern ptr_t BSS_END;
 extern ptr_t HEAP_START;
 extern ptr_t HEAP_SIZE;
 
-#define PAGE_SIZE  4096U
+#define PAGE_SIZE 4096U
 #define PAGE_SHIFT 12U
+#define HEAP_REGION_ALIGN PAGE_SIZE
+#define KMALLOC_ALIGN 4U
 
 #define PAGE_TAKEN_FLAG      ((uint8_t)(1U << 0))
 #define PAGE_BLOCK_END_FLAG  ((uint8_t)(1U << 1))
+
+#define BLOCK_USED_FLAG ((uint32_t)1U)
+#define BLOCK_TAG_SIZE ((uint32_t)sizeof(uint32_t))
+#define BLOCK_OVERHEAD (BLOCK_TAG_SIZE * 2U)
+#define BLOCK_MIN_SIZE (BLOCK_OVERHEAD + KMALLOC_ALIGN)
 
 /*
  * 每个可分配页对应一个描述符，放在堆开头的管理区中。
@@ -30,6 +37,65 @@ struct PageMeta {
 static ptr_t g_alloc_start = 0;
 static ptr_t g_alloc_end = 0;
 static uint32_t g_total_pages = 0;
+
+static ptr_t g_heap_start = 0;
+static ptr_t g_heap_end = 0;
+static uint32_t g_heap_size = 0;
+
+static inline ptr_t align_up(ptr_t value, uint32_t alignment)
+{
+	ptr_t mask = (ptr_t)(alignment - 1U);
+	return (value + mask) & ~mask;
+}
+
+static inline uint32_t align_down_u32(uint32_t value, uint32_t alignment)
+{
+	return value & ~(alignment - 1U);
+}
+
+static inline uint32_t *heap_word(ptr_t address)
+{
+	return (uint32_t *)address;
+}
+
+static inline uint32_t block_tag(ptr_t block)
+{
+	return *heap_word(block);
+}
+
+static inline uint32_t block_size(ptr_t block)
+{
+	return block_tag(block) & ~BLOCK_USED_FLAG;
+}
+
+static inline int block_is_used(ptr_t block)
+{
+	return (block_tag(block) & BLOCK_USED_FLAG) != 0;
+}
+
+static inline ptr_t block_payload(ptr_t block)
+{
+	return block + BLOCK_TAG_SIZE;
+}
+
+static inline ptr_t block_next(ptr_t block)
+{
+	ptr_t next = block + block_size(block);
+
+	if (next >= g_heap_end) {
+		return 0;
+	}
+
+	return next;
+}
+
+static inline void block_write(ptr_t block, uint32_t size, int used)
+{
+	uint32_t tag = size | (used ? BLOCK_USED_FLAG : 0U);
+
+	*heap_word(block) = tag;
+	*heap_word(block + size - BLOCK_TAG_SIZE) = tag;
+}
 
 static inline struct PageMeta *page_meta_base(void)
 {
