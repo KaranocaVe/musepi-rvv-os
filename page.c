@@ -214,61 +214,64 @@ void page_init(void)
 	printf("HEAP:   %p -> %p\n", g_heap_start, g_heap_end);
 }
 
-/*
- * 分配连续的 npages 个物理页。
- * 返回值是这段连续页的起始地址；分配失败时返回 NULL。
- */
-void *page_alloc(int npages)
+void *kmalloc(size_t size)
 {
-	if (npages <= 0 || (uint32_t)npages > g_total_pages) {
+	uint32_t payload_size;
+	uint32_t required_size;
+	ptr_t block;
+
+	if (size == 0) {
 		return NULL;
 	}
 
-	for (uint32_t start = 0; start + (uint32_t)npages <= g_total_pages; start++) {
-		int found = 1;
+	payload_size = align_up((uint32_t)size, KMALLOC_ALIGN);
+	required_size = payload_size + BLOCK_OVERHEAD;
+	block = find_fit(required_size);
 
-		for (int offset = 0; offset < npages; offset++) {
-			if (!page_meta_is_free(page_meta_at(start + (uint32_t)offset))) {
-				found = 0;
-				break;
-			}
-		}
-
-		if (!found) {
-			continue;
-		}
-
-		for (int offset = 0; offset < npages; offset++) {
-			page_meta_mark(page_meta_at(start + (uint32_t)offset), PAGE_TAKEN_FLAG);
-		}
-		page_meta_mark(page_meta_at(start + (uint32_t)npages - 1), PAGE_BLOCK_END_FLAG);
-
-		return (void *)(g_alloc_start + start * PAGE_SIZE);
+	if (!block) {
+		return NULL;
 	}
 
-	return NULL;
+	split_block(block, required_size);
+	return (void *)block_payload(block);
 }
 
 /*
- * 释放一段由 page_alloc 返回的连续页。
+ * 先保留一个最小的释放路径，后续再补双向合并和一致性校验。
  */
-void page_free(void *p)
+void kfree(void *ptr)
 {
-	ptr_t address = (ptr_t)p;
+	ptr_t payload = (ptr_t)ptr;
+	ptr_t block;
+	uint32_t size;
 
-	if (!p || address < g_alloc_start || address >= g_alloc_end) {
+	if (!ptr || payload < g_heap_start + BLOCK_TAG_SIZE ||
+	    payload >= g_heap_end) {
 		return;
 	}
 
-	struct PageMeta *meta =
-		page_meta_at((address - g_alloc_start) / PAGE_SIZE);
-
-	while (!page_meta_is_free(meta)) {
-		int block_end = page_meta_is_block_end(meta);
-		page_meta_clear(meta);
-		if (block_end) {
-			break;
-		}
-		meta++;
+	block = payload - BLOCK_TAG_SIZE;
+	if (!block_is_used(block)) {
+		return;
 	}
+
+	size = block_size(block);
+	block_write(block, size, 0);
+}
+
+/*
+ * 兼容旧接口，先把页请求转成字节请求。
+ */
+void *page_alloc(int npages)
+{
+	if (npages <= 0) {
+		return NULL;
+	}
+
+	return kmalloc((size_t)npages * PAGE_SIZE);
+}
+
+void page_free(void *p)
+{
+	kfree(p);
 }
