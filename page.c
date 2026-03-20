@@ -178,92 +178,100 @@ static inline uint32_t reserved_descriptor_pages(void)
 }
 
 /*
- * 初始化页分配器：
- * - 堆最前面保留一小段空间作为页描述符数组
- * - 剩余空间按 4 KiB 页切分，用于 page_alloc/page_free
+ * 初始化按字节分配的内核堆。
+ * - 仍把堆起点对齐到页边界，便于在 GDB 中观察地址
+ * - 整个堆初始视为一个大空闲块，后续由 kmalloc/kfree 切分和回收
  */
 void page_init(void)
 {
-	ptr_t heap_aligned_start = align_up_to_page(HEAP_START);
-	uint32_t descriptor_pages = reserved_descriptor_pages();
+	ptr_t heap_aligned_start = align_up(HEAP_START, HEAP_REGION_ALIGN);
+	uint32_t skipped_bytes = (uint32_t)(heap_aligned_start - HEAP_START);
+	uint32_t usable_bytes;
 
-	g_total_pages =
-		(HEAP_SIZE - (heap_aligned_start - HEAP_START)) / PAGE_SIZE - descriptor_pages;
-
-	for (uint32_t i = 0; i < g_total_pages; i++) {
-		page_meta_clear(page_meta_at(i));
+	if (skipped_bytes >= HEAP_SIZE) {
+		panic("heap layout is invalid");
 	}
 
-	g_alloc_start = heap_aligned_start + descriptor_pages * PAGE_SIZE;
-	g_alloc_end = g_alloc_start + PAGE_SIZE * g_total_pages;
+	usable_bytes = align_down_u32(HEAP_SIZE - skipped_bytes, KMALLOC_ALIGN);
+	if (usable_bytes < BLOCK_MIN_SIZE) {
+		panic("heap is too small for kmalloc");
+	}
+
+	g_heap_start = heap_aligned_start;
+	g_heap_size = usable_bytes;
+	g_heap_end = g_heap_start + g_heap_size;
+
+	block_write(g_heap_start, g_heap_size, 0);
 
 	printf("heap start = %p (aligned %p), heap size = 0x%lx,\n"
-	       "reserved pages = %d, allocatable pages = %d\n",
-	       HEAP_START, heap_aligned_start, HEAP_SIZE,
-	       descriptor_pages, g_total_pages);
+	       "usable bytes = %d\n",
+	       HEAP_START, heap_aligned_start, HEAP_SIZE, g_heap_size);
 
 	printf("TEXT:   %p -> %p\n", TEXT_START, TEXT_END);
 	printf("RODATA: %p -> %p\n", RODATA_START, RODATA_END);
 	printf("DATA:   %p -> %p\n", DATA_START, DATA_END);
 	printf("BSS:    %p -> %p\n", BSS_START, BSS_END);
-	printf("HEAP:   %p -> %p\n", g_alloc_start, g_alloc_end);
+	printf("HEAP:   %p -> %p\n", g_heap_start, g_heap_end);
 }
 
-/*
- * 分配连续的 npages 个物理页。
- * 返回值是这段连续页的起始地址；分配失败时返回 NULL。
- */
-void *page_alloc(int npages)
+void *kmalloc(size_t size)
 {
-	if (npages <= 0 || (uint32_t)npages > g_total_pages) {
+	uint32_t payload_size;
+	uint32_t required_size;
+	ptr_t block;
+
+	if (size == 0) {
 		return NULL;
 	}
 
-	for (uint32_t start = 0; start + (uint32_t)npages <= g_total_pages; start++) {
-		int found = 1;
+	payload_size = align_up((uint32_t)size, KMALLOC_ALIGN);
+	required_size = payload_size + BLOCK_OVERHEAD;
+	block = find_fit(required_size);
 
-		for (int offset = 0; offset < npages; offset++) {
-			if (!page_meta_is_free(page_meta_at(start + (uint32_t)offset))) {
-				found = 0;
-				break;
-			}
-		}
-
-		if (!found) {
-			continue;
-		}
-
-		for (int offset = 0; offset < npages; offset++) {
-			page_meta_mark(page_meta_at(start + (uint32_t)offset), PAGE_TAKEN_FLAG);
-		}
-		page_meta_mark(page_meta_at(start + (uint32_t)npages - 1), PAGE_BLOCK_END_FLAG);
-
-		return (void *)(g_alloc_start + start * PAGE_SIZE);
+	if (!block) {
+		return NULL;
 	}
 
-	return NULL;
+	split_block(block, required_size);
+	return (void *)block_payload(block);
 }
 
 /*
- * 释放一段由 page_alloc 返回的连续页。
+ * 先保留一个最小的释放路径，后续再补双向合并和一致性校验。
  */
-void page_free(void *p)
+void kfree(void *ptr)
 {
-	ptr_t address = (ptr_t)p;
+	ptr_t payload = (ptr_t)ptr;
+	ptr_t block;
+	uint32_t size;
 
-	if (!p || address < g_alloc_start || address >= g_alloc_end) {
+	if (!ptr || payload < g_heap_start + BLOCK_TAG_SIZE ||
+	    payload >= g_heap_end) {
 		return;
 	}
 
-	struct PageMeta *meta =
-		page_meta_at((address - g_alloc_start) / PAGE_SIZE);
-
-	while (!page_meta_is_free(meta)) {
-		int block_end = page_meta_is_block_end(meta);
-		page_meta_clear(meta);
-		if (block_end) {
-			break;
-		}
-		meta++;
+	block = payload - BLOCK_TAG_SIZE;
+	if (!block_is_used(block)) {
+		return;
 	}
+
+	size = block_size(block);
+	block_write(block, size, 0);
+}
+
+/*
+ * 兼容旧接口，先把页请求转成字节请求。
+ */
+void *page_alloc(int npages)
+{
+	if (npages <= 0) {
+		return NULL;
+	}
+
+	return kmalloc((size_t)npages * PAGE_SIZE);
+}
+
+void page_free(void *p)
+{
+	kfree(p);
 }
