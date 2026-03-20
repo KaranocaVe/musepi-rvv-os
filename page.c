@@ -97,6 +97,41 @@ static inline void block_write(ptr_t block, uint32_t size, int used)
 	*heap_word(block + size - BLOCK_TAG_SIZE) = tag;
 }
 
+static ptr_t find_fit(uint32_t required_size)
+{
+	ptr_t block = g_heap_start;
+
+	while (block && block < g_heap_end) {
+		uint32_t size = block_size(block);
+
+		if (size == 0) {
+			return 0;
+		}
+
+		if (!block_is_used(block) && size >= required_size) {
+			return block;
+		}
+
+		block = block_next(block);
+	}
+
+	return 0;
+}
+
+static void split_block(ptr_t block, uint32_t required_size)
+{
+	uint32_t current_size = block_size(block);
+	uint32_t remaining_size = current_size - required_size;
+
+	if (remaining_size >= BLOCK_MIN_SIZE) {
+		block_write(block, required_size, 1);
+		block_write(block + required_size, remaining_size, 0);
+		return;
+	}
+
+	block_write(block, current_size, 1);
+}
+
 static inline struct PageMeta *page_meta_base(void)
 {
 	return (struct PageMeta *)HEAP_START;
