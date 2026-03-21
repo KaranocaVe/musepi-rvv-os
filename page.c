@@ -237,3 +237,37 @@ void kfree(void *ptr) {
   block_write(block, size, 0);
   coalesce_block(block);
 }
+
+void kmalloc_fragmentation_test(void) {
+  enum { BLOCK_COUNT = 50, BLOCK_SIZE = 64 };
+
+  void *blocks[BLOCK_COUNT];
+  void *large_block;
+
+  printf("\n=== Fragmentation Test ===\n");
+  printf("Step 1: Allocating 50 blocks (64 bytes)...\n");
+
+  for (int i = 0; i < BLOCK_COUNT; i++) {
+    blocks[i] = kmalloc(BLOCK_SIZE);
+    if (!blocks[i]) {
+      printf("Allocation failed at block %d\n", i);
+      return;
+    }
+  }
+
+  printf("First Block Addr: %p\n", blocks[0]);
+  printf("Last  Block Addr: %p\n", blocks[BLOCK_COUNT - 1]);
+
+  printf("\nStep 2: Freeing ALL 50 blocks...\n");
+  for (int i = 0; i < BLOCK_COUNT; i++) {
+    kfree(blocks[i]);
+  }
+
+  printf("\nStep 3: Allocating 1000 bytes...\n");
+  large_block = kmalloc(1000);
+  printf("New Block Addr: %p\n", large_block);
+
+  if (large_block) {
+    kfree(large_block);
+  }
+}
