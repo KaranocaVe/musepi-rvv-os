@@ -200,13 +200,27 @@ void page_init(void) {
 void *kmalloc(size_t size) {
   uint32_t payload_size;
   uint32_t required_size;
+  uint32_t max_payload_size;
   ptr_t block;
 
   if (size == 0) {
     return NULL;
   }
 
+  if (g_heap_size <= BLOCK_OVERHEAD) {
+    return NULL;
+  }
+
+  max_payload_size = g_heap_size - BLOCK_OVERHEAD;
+  if (size > (size_t)max_payload_size) {
+    return NULL;
+  }
+
   payload_size = align_up((uint32_t)size, KMALLOC_ALIGN);
+  if (payload_size > max_payload_size) {
+    return NULL;
+  }
+
   required_size = payload_size + BLOCK_OVERHEAD;
   block = find_fit(required_size);
 
