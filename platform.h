@@ -17,15 +17,15 @@
 
 /*
  * QEMU virt 的部分内存映射：
- * 0x00001000 -- boot ROM
+ * 0x00001000 -- 启动 ROM
  * 0x02000000 -- CLINT
  * 0x0C000000 -- PLIC
  * 0x10000000 -- UART0
- * 0x10001000 -- virtio disk
- * 0x80000000 -- boot ROM 跳转到这里执行内核
+ * 0x10001000 -- VirtIO 磁盘
+ * 0x80000000 -- 启动 ROM 跳转到这里执行内核
  */
 
-/* This machine puts UART registers here in physical memory. */
+/* 这台机器把 UART 寄存器映射到这个物理地址。 */
 #define UART0 0x10000000L
 
 #endif /* __PLATFORM_H__ */
