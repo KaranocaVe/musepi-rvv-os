@@ -18,5 +18,6 @@ extern void panic(const char *message);
 /* 按字节粒度分配的内核堆 */
 extern void *kmalloc(size_t size);
 extern void kfree(void *p);
+extern void kmalloc_fragmentation_test(void);
 
 #endif /* __OS_H__ */
