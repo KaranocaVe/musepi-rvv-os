@@ -126,7 +126,7 @@
 
 **完成情况**
 
-已完成第 2 次实验要求的全部内容。当前 `master` 分支已经将 `page.c` 中的旧页描述符分配逻辑替换为按字节粒度工作的堆分配器，支持基于块头尾标记的 `first-fit` 分配、块拆分以及 `kfree()` 时的相邻空闲块合并；`os.h` 中已切换为 `kmalloc()` / `kfree()` 公共接口，并补充了 `kmalloc_fragmentation_test()` 用于碎片恢复验证。经 QEMU 运行和 GDB 调试验证，在连续申请 50 个 `64` 字节块、全部释放后再次申请 `1000` 字节时，新块地址能够回到首块地址，说明碎片整理逻辑正常；此外还补充了超大申请的边界保护，避免异常大请求导致整型回绕问题。
+已完成第 2 次实验要求的全部内容。当前 `master` 分支已经将 `page.c` 中的旧页描述符分配逻辑替换为按字节粒度工作的堆分配器，支持基于块头尾标记的 `first-fit` 分配、块拆分以及 `kfree()` 时的相邻空闲块合并；`os.h` 中已切换为 `kmalloc()` / `kfree()` 公共接口，并补充了 `kmalloc_fragmentation_test()` 用于碎片恢复验证。为方便老师和组员直接调试验证，`Makefile` 还新增了 `make debug` 目标，并支持自动探测可用调试器 `gdb-multiarch`、`riscv64-unknown-elf-gdb` 或 `gdb`。经 QEMU 运行和 GDB 调试验证，在连续申请 50 个 `64` 字节块、全部释放后再次申请 `1000` 字节时，新块地址能够回到首块地址，说明碎片整理逻辑正常；此外还补充了超大申请的边界保护，避免异常大请求导致整型回绕问题。
 
 **执行输出（节选）**
 
@@ -141,6 +141,18 @@ RODATA: 0x80003490 -> 0x80003730
 DATA:   0x80004000 -> 0x80004000
 BSS:    0x80004000 -> 0x800043f4
 HEAP:   0x80005000 -> 0x88000000
+```
+
+调试入口方面，现在可以直接使用 `make debug` 启动 QEMU 调试端口并自动连接到可用 GDB，输出如下：
+
+```text
+$ make debug
+Press Ctrl-C and then input 'quit' to exit GDB
+----------------------------------------------
+Using debugger: gdb-multiarch
+Reading symbols from out/os.elf...
+Breakpoint 1 at 0x80000000: file start.S, line 11.
+Breakpoint 1, _text_start () at start.S:11
 ```
 
 在 `<start_kernel+36>` 处通过 GDB 手工调用 `kmalloc_fragmentation_test()` 后，得到如下输出：

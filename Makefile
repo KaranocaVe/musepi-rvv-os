@@ -5,6 +5,15 @@ CFLAGS += -march=rv32g -mabi=ilp32
 QEMU = qemu-system-riscv32
 QFLAGS = -nographic -smp 1 -machine virt -bios none
 
+GDB ?= $(strip $(shell \
+	if command -v gdb-multiarch >/dev/null 2>&1; then \
+		echo gdb-multiarch; \
+	elif command -v riscv64-unknown-elf-gdb >/dev/null 2>&1; then \
+		echo riscv64-unknown-elf-gdb; \
+	elif command -v gdb >/dev/null 2>&1; then \
+		echo gdb; \
+	fi))
+GDBINIT = ../os/gdbinit
 CC = ${CROSS_COMPILE}gcc
 OBJCOPY = ${CROSS_COMPILE}objcopy
 OBJDUMP = ${CROSS_COMPILE}objdump
@@ -53,6 +62,23 @@ run: all
 	@echo "Press Ctrl-A and then X to exit QEMU"
 	@echo "------------------------------------"
 	@${QEMU} ${QFLAGS} -kernel ${ELF}
+
+.PHONY : debug
+debug: all
+	@if [ -z "${GDB}" ]; then \
+		echo "error: no suitable debugger found; tried gdb-multiarch, riscv64-unknown-elf-gdb, and gdb"; \
+		exit 1; \
+	fi
+	@echo "Press Ctrl-C and then input 'quit' to exit GDB"
+	@echo "----------------------------------------------"
+	@echo "Using debugger: ${GDB}"
+	@set -e; \
+	qemu_pid=""; \
+	trap 'if [ -n "$$qemu_pid" ]; then kill "$$qemu_pid" 2>/dev/null || true; wait "$$qemu_pid" 2>/dev/null || true; fi' EXIT INT TERM; \
+	${QEMU} ${QFLAGS} -kernel ${ELF} -s -S & \
+	qemu_pid=$$!; \
+	sleep 1; \
+	${GDB} ${ELF} -q -x ${GDBINIT}
 
 .PHONY : code
 code: all
