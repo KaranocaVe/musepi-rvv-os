@@ -25,12 +25,15 @@ OUTPUT_PATH = out
 SRCS_ASM = \
 	start.S \
 	mem.S \
+	entry.S \
 
 SRCS_C = \
 	kernel.c \
 	uart.c \
 	printf.c \
 	page.c \
+	sched.c \
+	user.c \
 
 OBJS_ASM := $(addprefix ${OUTPUT_PATH}/, $(patsubst %.S, %.o, ${SRCS_ASM}))
 OBJS_C   := $(addprefix ${OUTPUT_PATH}/, $(patsubst %.c, %.o, ${SRCS_C}))
