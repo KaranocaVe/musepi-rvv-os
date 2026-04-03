@@ -115,6 +115,7 @@ trap_vector:
 .globl switch_to
 .balign 4
 switch_to:
+	csrci	mstatus, 0x8
 	csrrw	t6, mscratch, t6
 	beqz	t6, 1f
 	reg_save t6
@@ -127,6 +128,7 @@ switch_to:
 	csrw	mscratch, a0
 	mv	t6, a0
 	reg_restore t6
+	csrsi	mstatus, 0x8
 	ret
 
 .end
