@@ -1,6 +1,6 @@
 #include "os.h"
 
-#define DEMO_DELAY 200
+#define DEMO_DELAY 1000
 
 static void create_task_or_panic(task_entry_t entry, uint32_t priority) {
   if (task_create(entry, priority) != 0) {
@@ -8,46 +8,41 @@ static void create_task_or_panic(task_entry_t entry, uint32_t priority) {
   }
 }
 
-static void task_low(void) {
-  int run_count = 0;
-
-  uart_puts("[P1] task_low created\n");
+static void user_task0(void) {
+  uart_puts("Task 0: Created!\n");
   while (1) {
-    run_count++;
-    printf("[P1] run=%d\n", run_count);
+    uart_puts("Task 0: Running...\n");
     task_delay(DEMO_DELAY);
     task_yield();
   }
 }
 
-static void task_mid(void) {
-  int run_count = 0;
-
-  uart_puts("[P2] task_mid created\n");
+static void user_task1(void) {
+  uart_puts("Task 1: Created!\n");
   while (1) {
-    run_count++;
-    printf("[P2] run=%d\n", run_count);
+    uart_puts("Task 1: Running...\n");
     task_delay(DEMO_DELAY);
     task_yield();
   }
 }
 
-static void task_high(void) {
-  int run_count = 0;
+static void user_task2(void) {
+  int trap_test_done = 0;
 
-  uart_puts("[P4] task_high created\n");
+  uart_puts("Task 2: Created!\n");
   while (1) {
-    run_count++;
-    printf("[P4] run=%d\n", run_count);
+    uart_puts("Task 2: Running...\n");
+    if (!trap_test_done) {
+      trap_test();
+      trap_test_done = 1;
+    }
     task_delay(DEMO_DELAY);
     task_yield();
   }
 }
 
 void os_main(void) {
-  create_task_or_panic(task_low, 1);
-  create_task_or_panic(task_mid, 2);
-  create_task_or_panic(task_high, 4);
-
-  uart_puts("lottery scheduler ready: priorities = 1 / 2 / 4\n");
+  create_task_or_panic(user_task0, 1);
+  create_task_or_panic(user_task1, 2);
+  create_task_or_panic(user_task2, 4);
 }
