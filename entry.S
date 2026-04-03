@@ -78,11 +78,39 @@
 .text
 
 /*
+ * traps and exceptions while in machine mode land here.
+ * trap_init() will set mtvec to trap_vector.
+ */
+.globl trap_vector
+.balign 4
+trap_vector:
+	csrrw	t6, mscratch, t6
+	reg_save t6
+
+	mv	t5, t6
+	csrr	t6, mscratch
+	STORE	t6, 30*SIZE_REG(t5)
+
+	csrw	mscratch, t5
+
+	csrr	a0, mepc
+	csrr	a1, mcause
+	call	trap_handler
+
+	csrw	mepc, a0
+
+	csrr	t6, mscratch
+	reg_restore t6
+	mret
+
+/*
  * void switch_to(struct context *next);
  * a0 = next
  *
- * mscratch 中保存“当前正在运行任务”的 context 指针。
- * 第一次切换前 mscratch 为 0，因此需要特殊处理。
+ * mscratch 中保存“当前执行上下文”的 context 指针。
+ * 现在正常启动路径会先由 trap_init() 写入 bootstrap context，
+ * 首次 switch_to() 会把内核启动现场保存到该上下文中。
+ * 这里仍保留 mscratch == 0 的分支，以兼容更早的零初始化路径。
  */
 .globl switch_to
 .balign 4
