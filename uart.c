@@ -33,6 +33,39 @@
 #define uart_read_reg(reg) (*(UART_REG(reg)))
 #define uart_write_reg(reg, value) (*(UART_REG(reg)) = (value))
 
+#define UART_RX_BUFFER_SIZE 128U
+
+static volatile uint32_t g_rx_head = 0;
+static volatile uint32_t g_rx_tail = 0;
+static char g_rx_buffer[UART_RX_BUFFER_SIZE];
+
+static inline uint32_t rx_next_index(uint32_t index) {
+  index++;
+  if (index == UART_RX_BUFFER_SIZE) {
+    index = 0;
+  }
+  return index;
+}
+
+static int uart_hw_try_getc(void) {
+  if ((uart_read_reg(LSR) & LSR_RX_READY) == 0) {
+    return -1;
+  }
+  return uart_read_reg(RHR);
+}
+
+static void uart_rx_push(char ch) {
+  uint32_t head = g_rx_head;
+  uint32_t next = rx_next_index(head);
+
+  if (next == g_rx_tail) {
+    return;
+  }
+
+  g_rx_buffer[head] = ch;
+  g_rx_head = next;
+}
+
 void uart_init(void) {
   uint8_t line_control;
 
@@ -57,6 +90,12 @@ void uart_init(void) {
    */
   line_control = 0;
   uart_write_reg(LCR, line_control | (3 << 0));
+
+  g_rx_head = 0;
+  g_rx_tail = 0;
+
+  /* 打开 UART 接收中断，后续字符经 PLIC + trap 路径进入内核。 */
+  uart_write_reg(IER, uart_read_reg(IER) | (1 << 0));
 }
 
 int uart_putc(char ch) {
