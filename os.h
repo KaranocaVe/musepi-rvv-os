@@ -11,6 +11,7 @@
 /* 串口输出 */
 extern int uart_putc(char ch);
 extern void uart_puts(const char *s);
+extern int uart_getc(void);
 
 /* 格式化输出 */
 extern int printf(const char *fmt, ...);
