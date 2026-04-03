@@ -109,3 +109,30 @@ void uart_puts(const char *s) {
     uart_putc(*s++);
   }
 }
+
+int uart_getc(void) {
+  uint32_t tail = g_rx_tail;
+  char ch;
+
+  if (tail == g_rx_head) {
+    return -1;
+  }
+
+  ch = g_rx_buffer[tail];
+  g_rx_tail = rx_next_index(tail);
+  return (unsigned char)ch;
+}
+
+void uart_isr(void) {
+  int ch;
+
+  while ((ch = uart_hw_try_getc()) >= 0) {
+    char normalized = (char)ch;
+
+    if (normalized == '\r') {
+      normalized = '\n';
+    }
+
+    uart_rx_push(normalized);
+  }
+}
