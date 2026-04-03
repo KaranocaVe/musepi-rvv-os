@@ -10,10 +10,11 @@ extern void os_main(void);
 
 void start_kernel(void) {
   uart_init();
-  uart_puts("Hello, RVOS!\n");
+  uart_puts("Hello, World!\n");
 
   page_init();
   trap_init();
+  plic_init();
   sched_init();
   os_main();
   schedule();
