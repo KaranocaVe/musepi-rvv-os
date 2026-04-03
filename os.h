@@ -68,4 +68,9 @@ extern void task_delay(volatile int count);
 extern void trap_init(void);
 extern void trap_test(void);
 
+/* external interrupt / uart input */
+extern void plic_init(void);
+extern int plic_claim(void);
+extern void plic_complete(int irq);
+
 #endif /* __OS_H__ */
