@@ -436,3 +436,84 @@ P1=294 P2=534 P4=1065 total=1893
 | :--- | :--- | :--- |
 | 演示任务设计 | ada2a13 | 新增 `user.c` 中的 `P1/P2/P4` 三个演示任务，并以 `1 / 2 / 4` 权重展示彩票调度效果 |
 | 分支协作 | eb08dc4 | 将 `feature/wugengzhongshengqi-demo-tasks` 分支并入调度集成分支，完成演示任务接入主线 |
+
+## 📝 第 4 次实验
+
+本次实验对应课程第 4 次任务扩展，目标是在第 3 次实验已经完成的 `03-contextswitch` cooperative 调度框架上，补齐机器态 trap 基础设施，并模拟 `7 / 5 / 2 / 3` 四类同步异常，要求内核能够正确捕获异常、输出对应提示信息，并在实验触发点后继续执行。考虑到本次实验与前一章的调度器实现强耦合，且用户要求按单人模式完成，本章的全部设计、编码、联调和报告整理均统一由周士俊负责。
+
+**题目要求**
+
+以 `code/task` 中已经完成的上下文切换实验为基础，完成以下内容：
+
+- 将课程中 trap/exception 所需的基础设施迁移到 `code/task`，包括 CSR 访问封装、trap 向量入口和 C 层处理函数。
+- 在不改变当前 cooperative 调度模型的前提下，使异常处理路径与已有任务切换路径共存。
+- 分别模拟异常码 `7`、`5`、`2`、`3`，并在捕获后输出清晰的提示信息。
+- 触发异常后能够返回到后续实验代码，继续执行并输出对应的“返回成功”提示。
+- 保证当前优先级彩票调度器仍然正常运行，不因新增 trap 逻辑破坏任务切换。
+
+**完成情况**
+
+已完成第 4 次实验的全部要求。当前 `code/task` 中已经新增 `riscv.h`、`trap.c`，并在 `entry.S` 中加入 `trap_vector`，形成从机器态异常入口、寄存器上下文保存、`mcause/mepc` 读取、C 层分发处理，到 `mret` 返回的完整处理链路。为了兼容当前 cooperative 调度器，本次实现没有引入抢占式时钟调度，而是继续沿用第 3 次实验的 `task_yield()` 主动让出模型，仅将 trap 基础设施无缝接入现有内核启动和任务执行路径。
+
+在实现细节上，本次实验额外处理了课程原始样例中一个容易被忽略的问题：若在第一个任务真正开始运行之前发生 trap，异常入口若直接依赖 `mscratch` 保存任务上下文，就可能把寄存器现场错误写到空地址。为此，本次在 `trap_init()` 中先将 `mscratch` 指向一个 bootstrap context，保证 trap 入口和首次 `switch_to()` 共用同一套保存契约；随后首次任务切换时，再由 `switch_to()` 将其覆盖为真正的当前执行上下文。同步异常处理方面，对实验要求的 `7`（Store/AMO access fault）、`5`（Load access fault）、`2`（Illegal instruction）和 `3`（Breakpoint）四类异常统一输出 `Exception! Code = X`，并将 `mepc` 向后推进 4 字节，从而跳过本次故意触发的 32 位异常指令，使内核能够继续输出对应的返回提示信息。实际运行验证表明，异常信息能够按预期出现，且在异常测试结束后，三个优先级分别为 `1 / 2 / 4` 的任务仍然持续运行，说明 trap 基础设施与原有 cooperative 彩票调度器已经正确集成。
+
+**提交编号**
+
+本次实验的最终提交编号为：8209106
+
+**执行输出（节选）**
+
+QEMU 运行时可以看到，异常链路已经被正确捕获并返回到后续代码继续执行：
+
+```text
+Hello, RVOS!
+heap start = 0x80005a44 (aligned 0x80006000), heap size = 0x07ffa5bc,
+usable bytes = 134193152
+TEXT:   0x80000000 -> 0x80004264
+RODATA: 0x80004264 -> 0x800047a0
+DATA:   0x80005000 -> 0x80005008
+BSS:    0x80005008 -> 0x80005a44
+HEAP:   0x80006000 -> 0x88000000
+Task 2: Created!
+Task 2: Running...
+Exception! Code = 7
+Yeah! I'm return back from store access fault!
+Exception! Code = 5
+Yeah! I'm return back from load access fault!
+Exception! Code = 2
+Yeah! I'm return back from illegal instruction!
+Exception! Code = 3
+Yeah! I'm return back from breakpoint!
+Task 2: Running...
+Task 0: Created!
+Task 0: Running...
+Task 1: Created!
+Task 1: Running...
+```
+
+由于当前调度策略仍然是 cooperative + 优先级彩票调度，`Task 0 / 1 / 2` 的实际出现先后顺序在不同运行中可能略有差异；但四类异常的捕获、提示和返回行为已经稳定。
+
+### 👤 周士俊（karanocave）
+
+**✉️ 提交邮箱**：16198271+karanocave@user.noreply.gitee.com
+
+#### 📌 任务分工
+
+| 任务模块 | 任务描述 |
+| :--- | :--- |
+| 方案设计与统筹 | 负责确定第 4 次实验沿用 cooperative 模型的总体方案，设计 trap 与调度器的集成方式 |
+| CSR 与异常基础设施 | 负责补充 `riscv.h` 中的 CSR 访问封装，并建立 `trap.c` 的初始化与异常处理框架 |
+| 汇编入口与上下文衔接 | 负责在 `entry.S` 中实现 trap 向量入口，并保证其与既有 `switch_to()` 上下文契约一致 |
+| 启动接线与实验任务 | 负责将 trap 初始化接入启动流程，改造 `user.c` 以依次触发 `7/5/2/3` 四类异常并验证返回 |
+| 集成验收与文档 | 负责整体编译、QEMU 运行验证、输出整理和实验报告撰写 |
+
+#### ✅ 提交记录
+
+| 任务模块 | 提交编号 | 完成情况 |
+| :--- | :--- | :--- |
+| CSR 与异常基础设施 | 2546565 | 新增 `riscv.h`，补充 `mtvec`、`mscratch`、`mepc`、`mcause` 等 CSR 访问封装，为 trap 子系统建立底层抽象 |
+| 上下文契约收口 | 1990f60 | 清理 `sched.c` 中重复的手工寄存器访问逻辑，避免调度器和 trap 路径各自维护一套 CSR 接口 |
+| CSR 与异常基础设施 | 3352359 | 新增 `trap.c`，完成 trap 初始化、同步/异步异常分发以及基础异常测试入口 |
+| 汇编入口与上下文衔接 | 4fdaf68 | 在 `entry.S` 中加入 `trap_vector`，实现异常现场保存、`trap_handler` 调用、恢复与 `mret` 返回 |
+| 启动接线 | 2b44fd2 | 将 trap 系统接入 `Makefile`、`os.h` 和 `kernel.c`，使内核启动后能够初始化异常处理路径 |
+| 启动接线与实验任务 | 8209106 | 改造 `user.c` 的实验任务，顺序触发 `7/5/2/3` 四类异常并输出返回提示，同时保留 cooperative 彩票调度演示 |
