@@ -90,6 +90,12 @@ void uart_init(void) {
    */
   line_control = 0;
   uart_write_reg(LCR, line_control | (3 << 0));
+
+  g_rx_head = 0;
+  g_rx_tail = 0;
+
+  /* 打开 UART 接收中断，后续字符经 PLIC + trap 路径进入内核。 */
+  uart_write_reg(IER, uart_read_reg(IER) | (1 << 0));
 }
 
 int uart_putc(char ch) {
