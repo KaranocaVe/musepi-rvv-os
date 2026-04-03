@@ -36,24 +36,6 @@ static void task_clear(struct task *task) {
   }
 }
 
-static inline void w_mscratch(reg_t value) {
-  asm volatile("csrw mscratch, %0" : : "r"(value));
-}
-
-static inline reg_t r_tp(void) {
-  reg_t value;
-
-  asm volatile("mv %0, tp" : "=r"(value));
-  return value;
-}
-
-static inline reg_t r_gp(void) {
-  reg_t value;
-
-  asm volatile("mv %0, gp" : "=r"(value));
-  return value;
-}
-
 static inline reg_t align_down_reg(reg_t value, uint32_t alignment) {
   return value & ~((reg_t)alignment - 1U);
 }
@@ -138,7 +120,6 @@ void sched_init(void) {
   g_task_count = 0;
   g_current_task = -1;
   g_lottery_state = 0x13572468U;
-  w_mscratch(0);
 }
 
 int task_create(task_entry_t entry, uint32_t priority) {
@@ -174,9 +155,6 @@ int task_create(task_entry_t entry, uint32_t priority) {
   task->context.gp = r_gp();
   task->context.tp = r_tp();
   task->context.ra = (reg_t)task_bootstrap;
-
-  printf("task %d created: priority=%d, stack_top=%p\n", g_task_count,
-         (int)priority, (long)stack_top);
 
   g_task_count++;
   return 0;
