@@ -1,6 +1,7 @@
 #include "os.h"
 
 extern void trap_vector(void);
+extern void uart_isr(void);
 
 /*
  * Before the first task is scheduled, traps still need a valid save area.
@@ -34,6 +35,20 @@ static void trigger_illegal_instruction(void) {
 
 static void trigger_breakpoint(void) { asm volatile("ebreak\n"); }
 
+static void external_interrupt_handler(void) {
+  int irq = plic_claim();
+
+  if (irq == UART0_IRQ) {
+    uart_isr();
+  } else if (irq != 0) {
+    printf("unexpected interrupt irq = %d\n", irq);
+  }
+
+  if (irq != 0) {
+    plic_complete(irq);
+  }
+}
+
 void trap_init(void) {
   w_mscratch((reg_t)&g_boot_context);
   w_mtvec((reg_t)trap_vector);
@@ -52,7 +67,7 @@ reg_t trap_handler(reg_t epc, reg_t cause) {
       uart_puts("timer interruption!\n");
       break;
     case 11:
-      uart_puts("external interruption!\n");
+      external_interrupt_handler();
       break;
     default:
       printf("Unknown async exception! Code = %d\n", (int)cause_code);
