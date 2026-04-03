@@ -28,4 +28,20 @@
 /* 这台机器把 UART 寄存器映射到这个物理地址。 */
 #define UART0 0x10000000L
 
+/* QEMU virt 中 UART0 对应的 PLIC 中断源编号。 */
+#define UART0_IRQ 10
+
+/*
+ * 平台级中断控制器（PLIC）寄存器布局。
+ * 这里只保留 machine mode 下 UART 输入所需的寄存器。
+ */
+#define PLIC_BASE 0x0c000000L
+#define PLIC_PRIORITY(id) (PLIC_BASE + (id) * 4)
+#define PLIC_PENDING(id) (PLIC_BASE + 0x1000 + ((id) / 32) * 4)
+#define PLIC_MENABLE(hart, id) \
+  (PLIC_BASE + 0x2000 + (hart) * 0x80 + ((id) / 32) * 4)
+#define PLIC_MTHRESHOLD(hart) (PLIC_BASE + 0x200000 + (hart) * 0x1000)
+#define PLIC_MCLAIM(hart) (PLIC_BASE + 0x200004 + (hart) * 0x1000)
+#define PLIC_MCOMPLETE(hart) (PLIC_BASE + 0x200004 + (hart) * 0x1000)
+
 #endif /* __PLATFORM_H__ */
