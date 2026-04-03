@@ -5,6 +5,7 @@
 #include <stddef.h>
 
 #include "platform.h"
+#include "riscv.h"
 #include "types.h"
 
 /* 串口输出 */
@@ -62,5 +63,9 @@ extern void schedule(void);
 extern int task_create(task_entry_t entry, uint32_t priority);
 extern void task_yield(void);
 extern void task_delay(volatile int count);
+
+/* trap / exception */
+extern void trap_init(void);
+extern void trap_test(void);
 
 #endif /* __OS_H__ */

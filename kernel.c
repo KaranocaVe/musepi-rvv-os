@@ -13,6 +13,7 @@ void start_kernel(void) {
   uart_puts("Hello, RVOS!\n");
 
   page_init();
+  trap_init();
   sched_init();
   os_main();
   schedule();

@@ -33,6 +33,7 @@ SRCS_C = \
 	printf.c \
 	page.c \
 	sched.c \
+	trap.c \
 	user.c \
 
 OBJS_ASM := $(addprefix ${OUTPUT_PATH}/, $(patsubst %.S, %.o, ${SRCS_ASM}))
