@@ -18,6 +18,7 @@ void start_kernel(void) {
   timer_init();
   sched_init();
   os_main();
+  sched_start();
   schedule();
 
   uart_puts("Would not go here!\n");
