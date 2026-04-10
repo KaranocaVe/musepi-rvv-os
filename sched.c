@@ -29,12 +29,17 @@ struct task {
   uint32_t priority;
   uint32_t run_count;
   enum task_state state;
+  int next_ready;
+  int prev_ready;
+  int in_ready_queue;
 };
 
 static struct task g_tasks[MAX_TASKS];
+static struct ready_queue g_ready_queues[TASK_PRIORITY_MAX + 1U];
 static int g_task_count = 0;
 static int g_current_task = -1;
 static uint32_t g_lottery_state = 0x13572468U;
+static int g_preemption_enabled = 0;
 
 static void task_clear(struct task *task) {
   uint8_t *bytes = (uint8_t *)task;
