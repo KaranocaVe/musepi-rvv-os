@@ -61,10 +61,16 @@ reg_t trap_handler(reg_t epc, reg_t cause) {
   if (cause & MCAUSE_MASK_INTERRUPT) {
     switch (cause_code) {
     case 3:
-      uart_puts("software interruption!\n");
+      *(volatile uint32_t *)CLINT_MSIP(r_mhartid()) = 0;
+      if (sched_can_preempt()) {
+        schedule();
+      }
       break;
     case 7:
       timer_handler();
+      if (sched_can_preempt()) {
+        schedule();
+      }
       break;
     case 11:
       external_interrupt_handler();
