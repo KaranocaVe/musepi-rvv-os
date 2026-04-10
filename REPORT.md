@@ -859,3 +859,173 @@ What should I do?
 | 任务模块 | 提交编号 | 完成情况 |
 | :--- | :--- | :--- |
 | trap 路由接线 | 372da8b | 在 `trap.c` 中将 `mcause=7` 的 machine timer interrupt 路由到 `timer_handler()`，完成定时器中断分发接线 |
+
+## 📝 第 7 次实验
+
+本次实验对应课程第 7 次抢占式多任务任务，目标是在第 6 次实验已经具备硬件定时器中断能力的基础上，把当前 `code/task` 中的 cooperative 调度框架升级为真正的 preemptive 调度框架：由 trap 入口完整保存上下文，由 software interrupt 和 machine timer interrupt 触发调度，在汇编层通过 `mret` 恢复并切入下一个任务，并在调度器中引入优先级就绪队列。相较于课程原版直接退回简单循环 FIFO 的做法，本次实现继续保留了小组在第 3 次实验中引入的优先级倾向，只是把“显式 `task_yield()` 主动切换”替换为“中断驱动的抢占式切换”。
+
+**题目要求**
+
+以 `code/task` 当前已有的 trap、定时器和任务管理框架为基础，完成以下内容：
+
+- 理解 RISC-V 机器模式 trap vector 的完整处理流程，并让中断入口能够保存当前任务现场。
+- 在汇编层完整保存和恢复所有通用寄存器，保证被抢占任务能够继续执行。
+- 正确处理 `mscratch` 在上下文切换中的角色，使其始终保存当前任务上下文指针。
+- 理解并使用 `t6` 作为 `reg_save/reg_restore` 基址寄存器的设计，使保存和恢复路径不互相破坏。
+- 实现抢占式调度器，使 software interrupt 和 hardware timer interrupt 都能够触发调度。
+- 设计优先级队列或等价机制，使高优先级任务在抢占式调度下仍然更容易被选中。
+
+**完成情况**
+
+已完成第 7 次实验要求的全部核心功能。当前 `code/task` 中的任务上下文 `struct context` 已从“只保存通用寄存器”扩展为“通用寄存器 + `pc`”，这样 trap 入口保存的 `mepc` 可以直接作为任务下次恢复时的程序计数器。与此对应，`entry.S` 中的 `trap_vector` 现在会在 `mscratch` 和 `t6` 交换后，保存包括 `gp/tp` 在内的全部通用寄存器，并把被打断时的 `mepc` 写入上下文最后一个槽位；`switch_to()` 则不再像 cooperative 版本那样手工保存当前任务现场，而是直接读取目标任务的 `pc` 写回 `mepc`，恢复目标上下文后通过 `mret` 真正切入该任务。这样，“当前任务现场保存”统一由 trap 入口负责，“切换到下一个任务”统一由 `switch_to() + mret` 负责，职责边界比前几次实验更清晰。
+
+本次实验对 `mscratch` 和 `t6` 的使用也完成了课程要求中的关键收口。`mscratch` 始终用于保存“当前任务上下文指针”，trap 入口通过 `csrrw t6, mscratch, t6` 一次性交换出上下文基址，随后以 `t6` 作为 `reg_save`/`reg_restore` 的基址寄存器；之所以选用 `t6`，是因为它位于通用寄存器的最末端，可以在恢复其他寄存器时保持基址稳定，并在最后一步再恢复自身，从而避免恢复过程中基址被提前覆盖。为了让首次任务切换的 `mret` 也拥有正确的状态，`start.S` 还预先设置了 `mstatus.MPP=Machine` 且 `MPIE=1`，这样第一次 `schedule()` 切到任务时，就能在 machine mode 下带着已开启的中断返回。
+
+调度器方面，本次没有退回课程原版的单循环 FIFO，而是结合原有优先级语义实现了**分优先级就绪队列 + 跨队列加权选择**。具体做法是：每个优先级维护一个 FIFO 就绪队列，队列内部 round-robin 保证同优先级任务轮转；在跨优先级选择下一个任务时，则按“`priority * 该优先级队列任务数`”累加权重做一次抽签，因此高优先级任务仍然更容易中签，但同优先级内部不会一直固定选中同一个任务。与此同时，`task_yield()` 不再直接调用 `schedule()`，而是通过写 `CLINT_MSIP` 触发 machine software interrupt，使主动让出和定时器抢占都统一走 trap 保存现场路径。`trap.c` 中对 `mcause=3` 的 software interrupt 和 `mcause=7` 的 machine timer interrupt 都会在条件满足时调用 `schedule()`，从而形成完整的中断驱动抢占式调度闭环。
+
+为了验证抢占确实发生，本次把第 5 次实验的交互式 shell 演示替换为三个 CPU-bound 演示任务 `P1/P2/P4`，优先级分别为 `1 / 2 / 4`。这些任务在循环中只做计数和延时，不依赖 `task_yield()` 维持切换，因此若没有时钟中断抢占，它们会长期占住 CPU。实际运行中可以看到：系统启动后首先打印 `preemptive scheduler ready: priorities = 1 / 2 / 4`，随后 `P4 / P2 / P1` 三个任务会在定时器持续触发期间交替输出自己的 `local` 计数，且每个任务的局部变量都能在被打断并恢复后继续累加，说明通用寄存器、栈指针和返回 PC 的保存/恢复都已正确生效。额外地，低优先级任务启动时还会先执行一次 `task_yield()`，串口会打印 `Task P1: Yield once via software interrupt`，证明 software interrupt 这条调度入口也已打通。对 6 秒运行窗口的统计结果为 `P1=6`、`P2=12`、`P4=32`，可以明显观察到 `P4 > P2 > P1`，说明高优先级任务在抢占式调度下仍然更容易被调度到。
+
+**提交编号**
+
+本次实验的最终提交编号为：58c36e2
+
+**执行输出（节选）**
+
+QEMU 中实际运行 6 秒时，可以观察到如下输出：
+
+```text
+Hello, World!
+heap start = 0x80006bf0 (aligned 0x80007000), heap size = 0x07ff9410,
+usable bytes = 134189056
+TEXT:   0x80000000 -> 0x800050c4
+RODATA: 0x800050c4 -> 0x8000570f
+DATA:   0x80006000 -> 0x80006008
+BSS:    0x80006008 -> 0x80006bf0
+HEAP:   0x80007000 -> 0x88000000
+timer: timebase=10000000Hz, interrupt=10Hz, interval=1000000 ticks
+preemptive scheduler ready: priorities = 1 / 2 / 4
+Task P4: Created! priority=4
+Task P4: Running... local=1
+Task P2: Created! priority=2
+Task P2: Running... local=1
+Task P1: Created! priority=1
+Task P1: Yield once via software interrupt
+[timer] second=1, tick=10
+Task P1: Running... local=1
+Task P4: Running... local=28
+Task P2: Running... local=16
+```
+
+在 6 秒窗口内进一步统计三类任务的输出次数，结果如下：
+
+```text
+P1=6 P2=12 P4=32
+```
+
+其中 `P4` 的运行次数明显高于 `P2` 和 `P1`，而 `P1` 仍然没有饿死，说明当前实现既已经具备硬件中断驱动的抢占式调度能力，也保留了优先级权重的倾向性。
+
+### 👤 周士俊（karanocave）
+
+**✉️ 提交邮箱**：16198271+karanocave@user.noreply.gitee.com
+
+#### 📌 任务分工
+
+| 任务模块 | 任务描述 |
+| :--- | :--- |
+| 方案设计与统筹 | 负责第 7 次实验整体方案，确定以 trap 保存现场 + `mret` 恢复为核心的抢占式切换路径 |
+| 汇编切换与加权调度 | 负责 `switch_to()` 的 `mret` 切换实现，以及跨优先级加权选择逻辑 |
+| 抢占使能与演示验证 | 负责打通 preemption 启动路径、software interrupt 主动让出路径和最终演示任务 |
+
+#### ✅ 提交记录
+
+| 任务模块 | 提交编号 | 完成情况 |
+| :--- | :--- | :--- |
+| 汇编切换与加权调度 | a460c4f | 将 `switch_to()` 改为恢复目标上下文后直接 `mret`，形成真正的任务恢复入口 |
+| 汇编切换与加权调度 | bfc67d7 | 在调度器中实现跨优先级加权选择，保留高优先级任务更易被选中的语义 |
+| 抢占使能与演示验证 | 3c232ba | 在调度器初始化后显式开启 trap-driven preemption，防止过早抢占初始化阶段 |
+| 抢占使能与演示验证 | 2db54f3 | 让 `task_yield()` 改为 software interrupt 触发，并收紧 `switch_to()` 的控制流 |
+| 抢占使能与演示验证 | feb23d8 | 在 `kernel.c` 中调整启动顺序，使预抢占在初始任务创建完成后再开始生效 |
+| 抢占使能与演示验证 | 9d42450 | 用 `P1/P2/P4` 抢占演示任务替换交互式 shell，验证 preemptive 调度现象 |
+| 集成验收 | 2ac024a | 合并 `Kreap-0` 的优先级队列基础分支，完成 ready queue 子系统阶段性汇总 |
+| 集成验收 | 71d13bc | 合并 `xrbs` 的 trap 上下文与首个 `mret` 启动分支，汇总汇编基础设施 |
+| 集成验收 | ac920ef | 合并 `feature/karanocave-switch-mret-20260410`，接入基于 `mret` 的切换主链路 |
+| 集成验收 | b1c5bca | 合并 `feature/karanocave-weighted-preemption-20260410`，完成加权预抢占调度集成 |
+| 集成验收 | dfd9da0 | 合并 `realyangqinyu` 的 ready queue 后续修正分支，完善任务重新入队逻辑 |
+| 集成验收 | 2b9d049 | 合并 `wugengzhongshengqi` 的中断调度分支，打通 software/timer interrupt 调度入口 |
+| 集成验收 | 5f589d7 | 将 `integration/karanocave-preempt-stack-20260410` 并入 `master`，完成第 7 次实验核心栈主线集成 |
+| 集成验收 | 58c36e2 | 将抢占演示分支并入 `master`，形成第 7 次实验最终提交版本 |
+
+### 👤 范嘉毅（xrbs）
+
+**✉️ 提交邮箱**：602718064@qq.com
+
+#### 📌 任务分工
+
+| 任务模块 | 任务描述 |
+| :--- | :--- |
+| 上下文结构扩展 | 负责为任务上下文增加 `pc` 保存槽位，使 trap 保存的 `mepc` 可被调度器恢复 |
+| 首次 `mret` 启动准备 | 负责整理 `mstatus` 相关初始化，让首次任务切换具备正确的返回模式和中断状态 |
+| trap 现场补全 | 负责在 trap 保存路径中补充 `mepc` 保存，收口“被打断位置”保存问题 |
+
+#### ✅ 提交记录
+
+| 任务模块 | 提交编号 | 完成情况 |
+| :--- | :--- | :--- |
+| 上下文结构扩展 | ee1a6e8 | 在 `os.h` 中为 `struct context` 增加 `pc` 槽位，为 preemptive 切换提供恢复目标 |
+| 首次 `mret` 启动准备 | c0ce754 | 在 `start.S` 中预设 `mstatus`，为首次通过 `mret` 进入任务建立前置条件 |
+| trap 现场补全 | abe74c5 | 在 `entry.S` 的 trap 保存路径中补充 `mepc` 保存，使被抢占任务能够从正确 PC 继续执行 |
+
+### 👤 杨沁雨（realyangqinyu）
+
+**✉️ 提交邮箱**：yangqinyu171@outlook.com
+
+#### 📌 任务分工
+
+| 任务模块 | 任务描述 |
+| :--- | :--- |
+| 新任务入队 | 负责让新创建任务进入对应优先级就绪队列，并设置其初始入口 PC |
+| 运行任务回队 | 负责在任务被抢占后将其重新放回就绪队列，保证 round-robin 继续成立 |
+
+#### ✅ 提交记录
+
+| 任务模块 | 提交编号 | 完成情况 |
+| :--- | :--- | :--- |
+| 新任务入队 | 856400c | 在任务创建流程中把新任务加入 ready queue，并为其上下文写入初始入口 `pc` |
+| 运行任务回队 | 051be54 | 在 `schedule()` 中让当前运行任务被抢占后重新入队，补齐队列轮转闭环 |
+
+### 👤 吕书武（Kreap-0）
+
+**✉️ 提交邮箱**：1493025761@qq.com
+
+#### 📌 任务分工
+
+| 任务模块 | 任务描述 |
+| :--- | :--- |
+| 优先级队列基础结构 | 负责 ready queue 的数据结构、状态字段和优先级边界定义 |
+| 队列初始化与规范化 | 负责重置所有就绪队列并规范化任务优先级输入，避免越界优先级破坏调度 |
+
+#### ✅ 提交记录
+
+| 任务模块 | 提交编号 | 完成情况 |
+| :--- | :--- | :--- |
+| 优先级队列基础结构 | 81ebd97 | 在调度器中定义任务优先级上下界，为优先级队列实现建立基础约束 |
+| 优先级队列基础结构 | f1c5f61 | 为任务结构增加 ready queue 维护字段，补足队列链接所需状态 |
+| 优先级队列基础结构 | 14202a1 | 在调度器中加入优先级就绪队列，开始跟踪可运行任务集合 |
+| 队列初始化与规范化 | 36cec11 | 初始化所有 ready queue，并在任务创建时对优先级进行收敛与规范化 |
+
+### 👤 冉泽宇（wugengzhongshengqi）
+
+**✉️ 提交邮箱**：3338929584@qq.com
+
+#### 📌 任务分工
+
+| 任务模块 | 任务描述 |
+| :--- | :--- |
+| 中断驱动调度入口 | 负责在 trap 分发中把 software interrupt 和 timer interrupt 正式接入调度器 |
+| 抢占路径验证 | 负责确认中断到来时能够触发调度，而不是只打印提示信息 |
+
+#### ✅ 提交记录
+
+| 任务模块 | 提交编号 | 完成情况 |
+| :--- | :--- | :--- |
+| 中断驱动调度入口 | 012004e | 在 `trap.c` 中让 software interrupt 和 machine timer interrupt 在条件满足时调用 `schedule()`，打通抢占式调度入口 |
