@@ -91,6 +91,9 @@ trap_vector:
 	csrr	t6, mscratch
 	STORE	t6, 30*SIZE_REG(t5)
 
+	csrr	a0, mepc
+	STORE	a0, 31*SIZE_REG(t5)
+
 	csrw	mscratch, t5
 
 	csrr	a0, mepc
