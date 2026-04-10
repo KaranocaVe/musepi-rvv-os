@@ -15,6 +15,12 @@ enum task_state {
   TASK_RUNNING,
 };
 
+struct ready_queue {
+  int head;
+  int tail;
+  uint32_t task_count;
+};
+
 struct task {
   struct context context;
   task_entry_t entry;
