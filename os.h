@@ -57,9 +57,12 @@ struct context {
   reg_t t4;
   reg_t t5;
   reg_t t6;
+  reg_t pc;
 };
 
 extern void sched_init(void);
+extern void sched_start(void);
+extern int sched_can_preempt(void);
 extern void schedule(void);
 extern int task_create(task_entry_t entry, uint32_t priority);
 extern void task_yield(void);

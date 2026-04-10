@@ -26,6 +26,12 @@ _start:
 	la	sp, stacks + STACK_SIZE
 	add	sp, sp, t0
 
+	# 第 7 次实验起，schedule() / switch_to() 会通过 mret 进入任务。
+	# 这里预先把返回模式固定为 machine mode，并把 MPIE 置 1，
+	# 这样首次 mret 后任务上下文即可带着中断开启状态运行。
+	li	t0, 3 << 11 | 1 << 7
+	csrs	mstatus, t0
+
 	j	start_kernel
 
 park:
