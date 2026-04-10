@@ -292,12 +292,13 @@ void schedule(void) {
   g_tasks[next].run_count++;
 
   switch_to(&g_tasks[next].context);
+  panic("switch_to returned unexpectedly");
 }
 
-void task_yield(void) { schedule(); }
+void task_yield(void) { *(volatile uint32_t *)CLINT_MSIP(r_mhartid()) = 1; }
 
 void task_delay(volatile int count) {
-  count *= 5000;
+  count *= 50000;
   while (count-- > 0) {
   }
 }

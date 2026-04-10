@@ -1,6 +1,13 @@
 #include "os.h"
 
-#define CMD_BUFFER_SIZE 64U
+#define TASK_LOW_PRIORITY 1U
+#define TASK_MID_PRIORITY 2U
+#define TASK_HIGH_PRIORITY 4U
+
+#define TASK_LOW_DELAY 300
+#define TASK_MID_DELAY 240
+#define TASK_HIGH_DELAY 180
+#define TASK_REPORT_INTERVAL 4U
 
 static void create_task_or_panic(task_entry_t entry, uint32_t priority) {
   if (task_create(entry, priority) != 0) {
@@ -8,57 +15,44 @@ static void create_task_or_panic(task_entry_t entry, uint32_t priority) {
   }
 }
 
-static void command_put_prompt(const char *prompt) { uart_puts(prompt); }
+static void preempt_demo_task(const char *name, uint32_t priority,
+                              volatile int delay_count) {
+  uint32_t local_counter = 0;
 
-static void command_echo_backspace(void) {
-  uart_putc('\b');
-  uart_putc(' ');
-  uart_putc('\b');
-}
+  printf("Task %s: Created! priority=%d\n", name, (int)priority);
+  if (priority == TASK_LOW_PRIORITY) {
+    uart_puts("Task P1: Yield once via software interrupt\n");
+    task_yield();
+  }
 
-static void command_task(void) {
-  char command[CMD_BUFFER_SIZE];
-  uint32_t length = 0;
-
-  command_put_prompt("Task cmd: Created! ");
   while (1) {
-    int ch = uart_getc();
-
-    if (ch < 0) {
-      task_yield();
-      continue;
+    local_counter++;
+    if (local_counter == 1U ||
+        (local_counter % TASK_REPORT_INTERVAL) == 0U) {
+      printf("Task %s: Running... local=%d\n", name, (int)local_counter);
     }
-
-    if (ch == '\b' || ch == 0x7f) {
-      if (length > 0U) {
-        length--;
-        command_echo_backspace();
-      }
-      continue;
-    }
-
-    if (ch == '\n') {
-      uart_puts("\r\n");
-
-      if (length == 0U) {
-        command_put_prompt("What should I do? ");
-        continue;
-      }
-
-      command[length] = '\0';
-      printf("The command is: %s\n", command);
-      command_put_prompt("What should I do? ");
-      length = 0;
-      continue;
-    }
-
-    if (length + 1U < CMD_BUFFER_SIZE) {
-      command[length++] = (char)ch;
-      uart_putc((char)ch);
-    }
+    task_delay(delay_count);
   }
 }
 
+static void low_priority_task(void) {
+  preempt_demo_task("P1", TASK_LOW_PRIORITY, TASK_LOW_DELAY);
+}
+
+static void mid_priority_task(void) {
+  preempt_demo_task("P2", TASK_MID_PRIORITY, TASK_MID_DELAY);
+}
+
+static void high_priority_task(void) {
+  preempt_demo_task("P4", TASK_HIGH_PRIORITY, TASK_HIGH_DELAY);
+}
+
 void os_main(void) {
-  create_task_or_panic(command_task, 1);
+  create_task_or_panic(low_priority_task, TASK_LOW_PRIORITY);
+  create_task_or_panic(mid_priority_task, TASK_MID_PRIORITY);
+  create_task_or_panic(high_priority_task, TASK_HIGH_PRIORITY);
+
+  printf("preemptive scheduler ready: priorities = %d / %d / %d\n",
+         (int)TASK_LOW_PRIORITY, (int)TASK_MID_PRIORITY,
+         (int)TASK_HIGH_PRIORITY);
 }
