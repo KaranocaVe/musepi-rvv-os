@@ -35,6 +35,7 @@ SRCS_C = \
 	sched.c \
 	trap.c \
 	plic.c \
+	timer.c \
 	user.c \
 
 OBJS_ASM := $(addprefix ${OUTPUT_PATH}/, $(patsubst %.S, %.o, ${SRCS_ASM}))
