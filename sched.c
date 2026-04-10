@@ -6,6 +6,8 @@ extern void switch_to(struct context *next);
 #define MAX_TASKS 10
 #define TASK_STACK_SIZE 1024U
 #define TASK_STACK_ALIGN 16U
+#define TASK_PRIORITY_MIN 1U
+#define TASK_PRIORITY_MAX 8U
 
 enum task_state {
   TASK_UNUSED = 0,
