@@ -85,51 +85,108 @@ static uint32_t lottery_next(void) {
   return x;
 }
 
-static int task_is_selectable(int task_id, int excluded_task) {
-  if (task_id < 0 || task_id >= g_task_count) {
-    return 0;
+static void ready_queue_push_back(int task_id) {
+  struct task *task;
+  struct ready_queue *queue;
+
+  if (task_id < 0 || task_id >= MAX_TASKS) {
+    panic("enqueue invalid task");
   }
 
-  if (task_id == excluded_task) {
-    return 0;
+  task = &g_tasks[task_id];
+  if (task->state != TASK_READY) {
+    panic("enqueue non-ready task");
+  }
+  if (task->in_ready_queue) {
+    panic("task already queued");
   }
 
-  return g_tasks[task_id].state != TASK_UNUSED;
+  queue = &g_ready_queues[task->priority];
+  task->prev_ready = queue->tail;
+  task->next_ready = -1;
+
+  if (queue->tail >= 0) {
+    g_tasks[queue->tail].next_ready = task_id;
+  } else {
+    queue->head = task_id;
+  }
+
+  queue->tail = task_id;
+  queue->task_count++;
+  task->in_ready_queue = 1;
 }
 
-static int pick_next_task(int excluded_task) {
-  uint32_t total_tickets = 0;
-  uint32_t winning_ticket;
-  int fallback = -1;
+static int ready_queue_pop_front(uint32_t priority) {
+  struct ready_queue *queue = &g_ready_queues[priority];
+  struct task *task;
+  int task_id = queue->head;
 
-  for (int i = 0; i < g_task_count; i++) {
-    if (!task_is_selectable(i, excluded_task)) {
-      continue;
-    }
-
-    total_tickets += g_tasks[i].priority;
-    fallback = i;
-  }
-
-  if (total_tickets == 0U) {
+  if (task_id < 0) {
     return -1;
   }
 
-  winning_ticket = lottery_next() % total_tickets;
+  task = &g_tasks[task_id];
+  queue->head = task->next_ready;
+  if (queue->head >= 0) {
+    g_tasks[queue->head].prev_ready = -1;
+  } else {
+    queue->tail = -1;
+  }
 
-  for (int i = 0; i < g_task_count; i++) {
-    if (!task_is_selectable(i, excluded_task)) {
+  queue->task_count--;
+  task->next_ready = -1;
+  task->prev_ready = -1;
+  task->in_ready_queue = 0;
+  return task_id;
+}
+
+static int pick_next_task(void) {
+  uint32_t total_weight = 0;
+  uint32_t winning_ticket;
+  int fallback_priority = -1;
+
+  for (int priority = (int)TASK_PRIORITY_MAX;
+       priority >= (int)TASK_PRIORITY_MIN; priority--) {
+    uint32_t queue_tasks = g_ready_queues[priority].task_count;
+
+    if (queue_tasks == 0U) {
       continue;
     }
 
-    if (winning_ticket < g_tasks[i].priority) {
-      return i;
+    total_weight += (uint32_t)priority * queue_tasks;
+    if (fallback_priority < 0) {
+      fallback_priority = priority;
     }
-
-    winning_ticket -= g_tasks[i].priority;
   }
 
-  return fallback;
+  if (total_weight == 0U) {
+    return -1;
+  }
+
+  winning_ticket = lottery_next() % total_weight;
+
+  for (int priority = (int)TASK_PRIORITY_MAX;
+       priority >= (int)TASK_PRIORITY_MIN; priority--) {
+    uint32_t queue_tasks = g_ready_queues[priority].task_count;
+    uint32_t queue_weight;
+
+    if (queue_tasks == 0U) {
+      continue;
+    }
+
+    queue_weight = (uint32_t)priority * queue_tasks;
+    if (winning_ticket < queue_weight) {
+      return ready_queue_pop_front((uint32_t)priority);
+    }
+
+    winning_ticket -= queue_weight;
+  }
+
+  if (fallback_priority < 0) {
+    return -1;
+  }
+
+  return ready_queue_pop_front((uint32_t)fallback_priority);
 }
 
 static void task_bootstrap(void) {
@@ -147,16 +204,32 @@ void sched_init(void) {
   for (int i = 0; i < MAX_TASKS; i++) {
     task_clear(&g_tasks[i]);
   }
+  for (uint32_t priority = TASK_PRIORITY_MIN; priority <= TASK_PRIORITY_MAX;
+       priority++) {
+    ready_queue_reset(&g_ready_queues[priority]);
+  }
 
   g_task_count = 0;
   g_current_task = -1;
   g_lottery_state = 0x13572468U;
+  g_preemption_enabled = 0;
+
+  /* 允许 software interrupt，主动 yield 也统一走 trap 保存现场。 */
+  w_mie(r_mie() | MIE_MSIE);
+}
+
+void sched_start(void) { g_preemption_enabled = 1; }
+
+int sched_can_preempt(void) {
+  return g_preemption_enabled && g_task_count > 0;
 }
 
 int task_create(task_entry_t entry, uint32_t priority) {
   struct task *task;
   void *stack_allocation;
   reg_t stack_top;
+  uint32_t normalized_priority;
+  int task_id = g_task_count;
 
   if (entry == NULL || priority == 0U) {
     return -1;
