@@ -248,17 +248,21 @@ int task_create(task_entry_t entry, uint32_t priority) {
                                  TASK_STACK_ALIGN - 1U,
                              TASK_STACK_ALIGN);
 
-  task = &g_tasks[g_task_count];
+  normalized_priority = task_normalize_priority(priority);
+  task = &g_tasks[task_id];
   task_clear(task);
   task->entry = entry;
   task->stack_allocation = stack_allocation;
   task->stack_top = stack_top;
-  task->priority = priority;
+  task->priority = normalized_priority;
   task->state = TASK_READY;
+  task->next_ready = -1;
+  task->prev_ready = -1;
   task->context.sp = stack_top;
   task->context.gp = r_gp();
   task->context.tp = r_tp();
-  task->context.ra = (reg_t)task_bootstrap;
+  task->context.pc = (reg_t)task_bootstrap;
+  ready_queue_push_back(task_id);
 
   g_task_count++;
   return 0;
