@@ -717,3 +717,145 @@ What should I do?
 | 任务模块 | 提交编号 | 完成情况 |
 | :--- | :--- | :--- |
 | UART ISR 接线 | ae19a23 | 在 `uart.c` 中加入中断驱动输入入口和上层读取接口，使命令任务能够从软件缓冲区取字符 |
+
+## 📝 第 6 次实验
+
+本次实验对应课程第 6 次硬件定时器任务，目标是在第 5 次实验已经完成的串口输入、PLIC 外部中断和 cooperative 调度框架基础上，把 `code/os/07-hwtimer` 中的 CLINT 硬件定时器基础设施迁移到 `code/task`，实现基于 `mtime/mtimecmp` 的周期性 machine timer interrupt，并在定时器中断服务程序中完成周期输出验证。考虑到前几次实验已经明确保持 cooperative 调度，本次实现只引入“定时器中断处理”，不把它扩展成“抢占式调度触发器”。
+
+**题目要求**
+
+以 `code/task` 当前已有的任务切换、trap 和命令行输入框架为基础，完成以下内容：
+
+- 理解并接入 RISC-V `virt` 平台上的 CLINT（Core-Local Interruptor）定时器寄存器布局。
+- 配置 `mtime` / `mtimecmp`，使系统能够周期性触发 machine timer interrupt。
+- 正确开启 machine timer interrupt 及全局中断，并在 trap 分发中识别 `mcause=7` 的定时器中断。
+- 实现定时器中断服务程序，完成周期打印等可观测行为。
+- 完成中断频率设置与定时器校准，并明确区分“处理中断”和“使用中断实现抢占式调度”这两个概念。
+
+**完成情况**
+
+已完成第 6 次实验要求的全部基础功能。当前 `code/task` 中已经在 `platform.h` 增加 CLINT 基址、`mtime`、`mtimecmp` 和 `CLINT_TIMEBASE_FREQ` 等平台常量，在 `os.h` 中补充 `timer_init()`、`timer_handler()` 公共接口，并在 `Makefile` 中把 `timer.c` 接入最终镜像构建链。内核启动阶段现在会在 `plic_init()` 之后执行 `timer_init()`，完成第一次定时器装载、打开 `MIE_MTIE` 和 `MSTATUS_MIE`，从而使 machine timer interrupt 在系统启动后立即进入工作状态。
+
+实现细节上，本次不是简单照搬课程原始代码，而是在迁移 `code/os/07-hwtimer` 的同时针对当前 `rv32` 环境做了更稳妥的工程化收紧。由于 `mtime/mtimecmp` 是 64 位寄存器，而 `code/task` 运行在 `rv32g` 上，定时器模块采用了 `hi-lo-hi` 的方式安全读取 `mtime`，并按 `hi=max -> lo -> hi` 的顺序写入 `mtimecmp`，避免 32 位环境下跨更新窗口读到撕裂值或在更新低位时误触发过早中断。中断周期方面，没有把定时器频率硬编码成实验演示值，而是以 `CLINT_TIMEBASE_FREQ=10MHz` 为校准基准，通过四舍五入公式计算 10Hz 中断间隔，实际得到 `interval=1000000 ticks`。同时，为避免“每次从当前时间重新加间隔”导致 ISR 延迟累积成本次周期漂移，定时器重装逻辑维护了绝对 deadline，使后续中断沿固定节拍前进。
+
+在调度语义上，本次实验刻意保持 cooperative 模型不变。`trap.c` 中对 `mcause=7` 的 machine timer interrupt 只调用 `timer_handler()` 做 tick 计数、下一次定时器重装和按秒打印，并不会在 ISR 中调用 `schedule()` 或强制切走当前任务。因此，当前系统已经具备“硬件定时器周期中断”能力，但它仍然不是“抢占式调度器”；命令行任务依旧通过 `task_yield()` 主动让出 CPU。实际运行验证表明，系统启动后会稳定打印 `timer: timebase=10000000Hz, interrupt=10Hz, interval=1000000 ticks`，随后每秒输出一次 `[timer] second=X, tick=Y`；在定时器持续运行期间，命令行输入 `dir` 后仍能正常回显 `The command is: dir` 并进入下一轮 `What should I do?` 提示，说明第 6 次实验的定时器中断、trap 分发和 cooperative 命令行任务已经正确集成。
+
+**提交编号**
+
+本次实验的最终提交编号为：a296f40
+
+**执行输出（节选）**
+
+QEMU 中实际运行并在定时器工作期间输入 `dir` 后，可以观察到如下输出：
+
+```text
+Hello, World!
+heap start = 0x80006ae0 (aligned 0x80007000), heap size = 0x07ff9520,
+usable bytes = 134189056
+TEXT:   0x80000000 -> 0x80004cbc
+RODATA: 0x80004cbc -> 0x8000524c
+DATA:   0x80006000 -> 0x80006008
+BSS:    0x80006008 -> 0x80006ae0
+HEAP:   0x80007000 -> 0x88000000
+timer: timebase=10000000Hz, interrupt=10Hz, interval=1000000 ticks
+Task cmd: Created!
+[timer] second=1, tick=10
+[timer] second=2, tick=20
+dir
+The command is: dir
+What should I do?
+[timer] second=3, tick=30
+```
+
+从输出可以看到，CLINT 定时器已经稳定按秒打印 tick 信息，而命令行任务仍能反复读取并回显命令，这说明当前实现完成的是“周期性硬件定时器中断 + cooperative 任务继续运行”，并未引入抢占式切换。
+
+### 👤 周士俊（karanocave）
+
+**✉️ 提交邮箱**：16198271+karanocave@user.noreply.gitee.com
+
+#### 📌 任务分工
+
+| 任务模块 | 任务描述 |
+| :--- | :--- |
+| 方案设计与统筹 | 负责第 6 次实验整体方案，确定从 `os/07-hwtimer` 迁移到 `code/task`，并明确保持 cooperative、不实现抢占式调度 |
+| 定时器核心实现 | 负责 `timer.c` 中 CLINT 访问、定时器初始化、周期重装和 tick 统计逻辑 |
+| 启动接线与集成 | 负责将定时器初始化纳入内核启动流程，并完成分支整合与最终验证 |
+
+#### ✅ 提交记录
+
+| 任务模块 | 提交编号 | 完成情况 |
+| :--- | :--- | :--- |
+| 定时器核心实现 | ffc9583 | 新增 `timer.c`，完成 CLINT 访问、首次 `mtimecmp` 装载和 machine timer interrupt 基础 bring-up |
+| 定时器核心实现 | 602e6fc | 将定时器重装逻辑改为基于绝对 deadline 的周期调度，降低 ISR 延迟造成的节拍漂移 |
+| 启动接线与集成 | a910231 | 合并定时器 trap 路由分支，完成第 6 次实验集成分支阶段性汇总 |
+| 启动接线与集成 | 220b1ec | 在 `kernel.c` 启动主流程中接入 `timer_init()`，使定时器在早期初始化后立即生效 |
+| 启动接线与集成 | 866f3e1 | 将 `integration/karanocave-timer-stack-20260410` 并入 `master`，完成定时器核心栈的主线集成 |
+| 启动接线与集成 | a296f40 | 将 `feature/karanocave-kernel-timer-init-20260410` 并入 `master`，形成第 6 次实验最终提交版本 |
+
+### 👤 范嘉毅（xrbs）
+
+**✉️ 提交邮箱**：602718064@qq.com
+
+#### 📌 任务分工
+
+| 任务模块 | 任务描述 |
+| :--- | :--- |
+| 平台常量补充 | 负责补充 CLINT 基址、`mtime`、`mtimecmp` 和 timebase 频率等平台定义 |
+| 平台文档收口 | 负责整理 `virt` 平台的本地定时器寄存器说明，支撑后续定时器模块实现 |
+
+#### ✅ 提交记录
+
+| 任务模块 | 提交编号 | 完成情况 |
+| :--- | :--- | :--- |
+| 平台常量补充 | d3573c6 | 在 `platform.h` 中增加 CLINT 定时器寄存器布局和 `CLINT_TIMEBASE_FREQ` 定义，为第 6 次实验提供平台基础 |
+
+### 👤 杨沁雨（realyangqinyu）
+
+**✉️ 提交邮箱**：yangqinyu171@outlook.com
+
+#### 📌 任务分工
+
+| 任务模块 | 任务描述 |
+| :--- | :--- |
+| 定时器接口设计 | 负责整理 `timer_init()`、`timer_handler()` 等公共接口声明 |
+| 模块接线准备 | 负责让 trap、kernel 和定时器模块之间具备一致的头文件契约 |
+
+#### ✅ 提交记录
+
+| 任务模块 | 提交编号 | 完成情况 |
+| :--- | :--- | :--- |
+| 定时器接口设计 | 781e88c | 在 `os.h` 中暴露 `timer_init()` 和 `timer_handler()` 接口，为后续模块接线建立统一声明 |
+
+### 👤 吕书武（Kreap-0）
+
+**✉️ 提交邮箱**：1493025761@qq.com
+
+#### 📌 任务分工
+
+| 任务模块 | 任务描述 |
+| :--- | :--- |
+| 构建系统接线 | 负责把定时器源码纳入 `code/task` 的构建流程 |
+| 镜像集成准备 | 负责保证新增模块能够随最终内核镜像一起编译链接 |
+
+#### ✅ 提交记录
+
+| 任务模块 | 提交编号 | 完成情况 |
+| :--- | :--- | :--- |
+| 构建系统接线 | b30affb | 更新 `Makefile`，将 `timer.c` 编入 `code/task` 的最终镜像构建流程 |
+
+### 👤 冉泽宇（wugengzhongshengqi）
+
+**✉️ 提交邮箱**：3338929584@qq.com
+
+#### 📌 任务分工
+
+| 任务模块 | 任务描述 |
+| :--- | :--- |
+| trap 路由接线 | 负责在 trap 分发路径中识别 machine timer interrupt 并转交定时器处理函数 |
+| 中断验证 | 负责确认定时器中断进入后不会破坏现有 cooperative 运行路径 |
+
+#### ✅ 提交记录
+
+| 任务模块 | 提交编号 | 完成情况 |
+| :--- | :--- | :--- |
+| trap 路由接线 | 372da8b | 在 `trap.c` 中将 `mcause=7` 的 machine timer interrupt 路由到 `timer_handler()`，完成定时器中断分发接线 |
