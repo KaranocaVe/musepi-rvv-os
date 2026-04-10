@@ -279,14 +279,10 @@ void schedule(void) {
   if (previous >= 0 && previous < g_task_count &&
       g_tasks[previous].state == TASK_RUNNING) {
     g_tasks[previous].state = TASK_READY;
+    ready_queue_push_back(previous);
   }
 
-  /*
-   * cooperative yield 只表示“重新参与调度”，
-   * 并不强制下一次一定切到其他任务。
-   * 这样每个任务被选中的概率才能严格按 priority 成比例。
-   */
-  next = pick_next_task(-1);
+  next = pick_next_task();
   if (next < 0) {
     panic("scheduler found no runnable task");
   }
