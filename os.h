@@ -68,6 +68,8 @@ extern void task_delay(volatile int count);
 /* trap / exception */
 extern void trap_init(void);
 extern void trap_test(void);
+extern void timer_init(void);
+extern void timer_handler(void);
 
 /* external interrupt / uart input */
 extern void plic_init(void);
