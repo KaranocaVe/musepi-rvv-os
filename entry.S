@@ -110,28 +110,18 @@ trap_vector:
  * void switch_to(struct context *next);
  * a0 = next
  *
- * mscratch 中保存“当前执行上下文”的 context 指针。
- * 现在正常启动路径会先由 trap_init() 写入 bootstrap context，
- * 首次 switch_to() 会把内核启动现场保存到该上下文中。
- * 这里仍保留 mscratch == 0 的分支，以兼容更早的零初始化路径。
+ * preemptive 调度下，当前任务现场总是先由 trap_vector 保存，
+ * 因此 switch_to() 只负责装载“下一个任务”的上下文并通过 mret 进入。
  */
 .globl switch_to
 .balign 4
 switch_to:
 	csrci	mstatus, 0x8
-	csrrw	t6, mscratch, t6
-	beqz	t6, 1f
-	reg_save t6
-
-	mv	t5, t6
-	csrr	t6, mscratch
-	STORE	t6, 30*SIZE_REG(t5)
-
-1:
 	csrw	mscratch, a0
+	LOAD	t0, 31*SIZE_REG(a0)
+	csrw	mepc, t0
 	mv	t6, a0
 	reg_restore t6
-	csrsi	mstatus, 0x8
-	ret
+	mret
 
-.end
+	.end
