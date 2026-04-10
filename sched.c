@@ -204,16 +204,32 @@ void sched_init(void) {
   for (int i = 0; i < MAX_TASKS; i++) {
     task_clear(&g_tasks[i]);
   }
+  for (uint32_t priority = TASK_PRIORITY_MIN; priority <= TASK_PRIORITY_MAX;
+       priority++) {
+    ready_queue_reset(&g_ready_queues[priority]);
+  }
 
   g_task_count = 0;
   g_current_task = -1;
   g_lottery_state = 0x13572468U;
+  g_preemption_enabled = 0;
+
+  /* 允许 software interrupt，主动 yield 也统一走 trap 保存现场。 */
+  w_mie(r_mie() | MIE_MSIE);
+}
+
+void sched_start(void) { g_preemption_enabled = 1; }
+
+int sched_can_preempt(void) {
+  return g_preemption_enabled && g_task_count > 0;
 }
 
 int task_create(task_entry_t entry, uint32_t priority) {
   struct task *task;
   void *stack_allocation;
   reg_t stack_top;
+  uint32_t normalized_priority;
+  int task_id = g_task_count;
 
   if (entry == NULL || priority == 0U) {
     return -1;
