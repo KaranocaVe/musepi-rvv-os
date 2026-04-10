@@ -6,11 +6,19 @@ extern void switch_to(struct context *next);
 #define MAX_TASKS 10
 #define TASK_STACK_SIZE 1024U
 #define TASK_STACK_ALIGN 16U
+#define TASK_PRIORITY_MIN 1U
+#define TASK_PRIORITY_MAX 8U
 
 enum task_state {
   TASK_UNUSED = 0,
   TASK_READY,
   TASK_RUNNING,
+};
+
+struct ready_queue {
+  int head;
+  int tail;
+  uint32_t task_count;
 };
 
 struct task {
@@ -21,12 +29,17 @@ struct task {
   uint32_t priority;
   uint32_t run_count;
   enum task_state state;
+  int next_ready;
+  int prev_ready;
+  int in_ready_queue;
 };
 
 static struct task g_tasks[MAX_TASKS];
+static struct ready_queue g_ready_queues[TASK_PRIORITY_MAX + 1U];
 static int g_task_count = 0;
 static int g_current_task = -1;
 static uint32_t g_lottery_state = 0x13572468U;
+static int g_preemption_enabled = 0;
 
 static void task_clear(struct task *task) {
   uint8_t *bytes = (uint8_t *)task;
@@ -38,6 +51,24 @@ static void task_clear(struct task *task) {
 
 static inline reg_t align_down_reg(reg_t value, uint32_t alignment) {
   return value & ~((reg_t)alignment - 1U);
+}
+
+static void ready_queue_reset(struct ready_queue *queue) {
+  queue->head = -1;
+  queue->tail = -1;
+  queue->task_count = 0;
+}
+
+static uint32_t task_normalize_priority(uint32_t priority) {
+  if (priority < TASK_PRIORITY_MIN) {
+    return TASK_PRIORITY_MIN;
+  }
+
+  if (priority > TASK_PRIORITY_MAX) {
+    return TASK_PRIORITY_MAX;
+  }
+
+  return priority;
 }
 
 static uint32_t lottery_next(void) {
