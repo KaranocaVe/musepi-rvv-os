@@ -53,6 +53,24 @@ static inline reg_t align_down_reg(reg_t value, uint32_t alignment) {
   return value & ~((reg_t)alignment - 1U);
 }
 
+static void ready_queue_reset(struct ready_queue *queue) {
+  queue->head = -1;
+  queue->tail = -1;
+  queue->task_count = 0;
+}
+
+static uint32_t task_normalize_priority(uint32_t priority) {
+  if (priority < TASK_PRIORITY_MIN) {
+    return TASK_PRIORITY_MIN;
+  }
+
+  if (priority > TASK_PRIORITY_MAX) {
+    return TASK_PRIORITY_MAX;
+  }
+
+  return priority;
+}
+
 static uint32_t lottery_next(void) {
   uint32_t x = g_lottery_state;
 
