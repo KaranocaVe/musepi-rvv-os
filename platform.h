@@ -44,4 +44,19 @@
 #define PLIC_MCLAIM(hart) (PLIC_BASE + 0x200004 + (hart) * 0x1000)
 #define PLIC_MCOMPLETE(hart) (PLIC_BASE + 0x200004 + (hart) * 0x1000)
 
+/*
+ * CLINT 为每个 hart 提供本地软件中断和定时器中断寄存器。
+ * 第 6 次实验只使用 machine timer interrupt 所需的 mtime / mtimecmp。
+ */
+#define CLINT_BASE 0x02000000L
+#define CLINT_MSIP(hartid) (CLINT_BASE + 4 * (hartid))
+#define CLINT_MTIMECMP(hartid) (CLINT_BASE + 0x4000 + 8 * (hartid))
+#define CLINT_MTIME (CLINT_BASE + 0xBFF8)
+
+/*
+ * QEMU virt 复用 SiFive CLINT 配置，mtime 以 10MHz 递增。
+ * 这个 timebase 是定时器“校准”的基础值。
+ */
+#define CLINT_TIMEBASE_FREQ 10000000U
+
 #endif /* __PLATFORM_H__ */
