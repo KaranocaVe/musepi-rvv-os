@@ -35,6 +35,7 @@ SRCS_C = \
 	sched.c \
 	trap.c \
 	plic.c \
+	lock.c \
 	timer.c \
 	user.c \
 
