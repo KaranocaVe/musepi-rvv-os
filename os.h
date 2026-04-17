@@ -12,6 +12,11 @@
 extern int uart_putc(char ch);
 extern void uart_puts(const char *s);
 extern int uart_getc(void);
+extern int uart_putc_raw(char ch);
+extern void uart_puts_raw(const char *s);
+extern void console_init(void);
+extern void console_acquire(void);
+extern void console_release(void);
 
 /* 格式化输出 */
 extern int printf(const char *fmt, ...);
@@ -73,6 +78,30 @@ extern void trap_init(void);
 extern void trap_test(void);
 extern void timer_init(void);
 extern void timer_handler(void);
+
+/* software timer */
+struct timer {
+  void (*func)(void *arg);
+  void *arg;
+  uint32_t timeout_tick;
+  uint32_t period_ticks;
+};
+extern struct timer *timer_create(void (*handler)(void *arg), void *arg,
+                                  uint32_t timeout);
+extern struct timer *timer_create_periodic(void (*handler)(void *arg), void *arg,
+                                           uint32_t period);
+extern void timer_delete(struct timer *timer);
+extern uint32_t timer_tick_count(void);
+
+/* spinlock */
+struct spinlock {
+  volatile uint32_t locked;
+  uint32_t irq_enabled;
+  reg_t owner_hart;
+};
+extern void spinlock_init(struct spinlock *lock);
+extern void spin_lock(struct spinlock *lock);
+extern void spin_unlock(struct spinlock *lock);
 
 /* external interrupt / uart input */
 extern void plic_init(void);

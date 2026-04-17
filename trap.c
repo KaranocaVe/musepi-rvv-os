@@ -8,7 +8,7 @@ extern void uart_isr(void);
  * The first switch_to() will later overwrite this with the boot kernel
  * context, so both trap entry and cooperative switching share one contract.
  */
-static struct context g_boot_context;
+static struct context g_boot_context[MAXNUM_CPU];
 
 static void trigger_store_access_fault(void) {
   asm volatile(
@@ -50,7 +50,13 @@ static void external_interrupt_handler(void) {
 }
 
 void trap_init(void) {
-  w_mscratch((reg_t)&g_boot_context);
+  reg_t hart = r_mhartid();
+
+  if (hart >= MAXNUM_CPU) {
+    panic("trap_init bad hart");
+  }
+
+  w_mscratch((reg_t)&g_boot_context[hart]);
   w_mtvec((reg_t)trap_vector);
 }
 
