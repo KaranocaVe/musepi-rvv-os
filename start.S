@@ -42,6 +42,8 @@ secondary_wait:
 	lw	t3, 0(t1)
 	beqz	t3, 1b
 	sw	zero, 0(t1)
+	li	t0, 3 << 11 | 1 << 7
+	csrs	mstatus, t0
 	j	secondary_hart_main
 
 	# RISC-V ABI 要求 sp 始终保持 16 字节对齐

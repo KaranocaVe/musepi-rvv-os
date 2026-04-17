@@ -66,6 +66,7 @@ struct context {
 };
 
 extern void sched_init(void);
+extern void sched_init_hart(void);
 extern void sched_start(void);
 extern int sched_can_preempt(void);
 extern void schedule(void);

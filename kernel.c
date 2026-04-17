@@ -7,9 +7,6 @@
 extern void uart_init(void);
 extern void page_init(void);
 extern void os_main(void);
-extern void user_hart_bootstrap_init(void);
-extern void user_hart_bootstrap(reg_t hart);
-extern int user_all_harts_bootstrapped(void);
 
 #define ACTIVE_HARTS 3U
 
@@ -20,29 +17,25 @@ static void boot_secondary_harts(void) {
 }
 
 void secondary_hart_main(void) {
-  user_hart_bootstrap(r_mhartid());
-
-  while (1) {
-    asm volatile("wfi");
-  }
+  trap_init();
+  sched_init_hart();
+  timer_init();
+  schedule();
 }
 
 void start_kernel(void) {
   uart_init();
   console_init();
+  uart_puts("Hello, World!\n");
 
   page_init();
   trap_init();
-  plic_init();
-  timer_init();
   sched_init();
-  user_hart_bootstrap_init();
-  user_hart_bootstrap(0);
-  boot_secondary_harts();
-  while (!user_all_harts_bootstrapped()) {
-  }
+  timer_init();
+  plic_init();
   os_main();
   sched_start();
+  boot_secondary_harts();
   schedule();
 
   uart_puts("Would not go here!\n");

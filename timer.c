@@ -5,7 +5,7 @@
 
 static uint32_t g_timer_ticks = 0;
 static uint32_t g_timer_interval_ticks = 0;
-static uint64_t g_timer_next_deadline = 0;
+static uint64_t g_timer_next_deadline[MAXNUM_CPU];
 static struct timer g_timer_list[MAX_SOFTWARE_TIMERS];
 static struct spinlock g_timer_lock;
 
@@ -48,27 +48,30 @@ static uint32_t timer_calibrate_interval(uint32_t hz) {
   return interval;
 }
 
-static void timer_program_deadline(uint64_t deadline) {
-  int hart = (int)r_mhartid();
+static void timer_program_deadline_for_hart(int hart, uint64_t deadline) {
+  if (hart < 0 || hart >= MAXNUM_CPU) {
+    panic("timer bad hart");
+  }
 
-  g_timer_next_deadline = deadline;
+  g_timer_next_deadline[hart] = deadline;
   clint_write_mtimecmp(hart, deadline);
 }
 
-static void timer_arm_first_interrupt(void) {
+static void timer_arm_first_interrupt_for_hart(int hart) {
   uint64_t now = clint_read_mtime();
 
-  timer_program_deadline(now + (uint64_t)g_timer_interval_ticks);
+  timer_program_deadline_for_hart(hart, now + (uint64_t)g_timer_interval_ticks);
 }
 
 static void timer_program_periodic_interrupt(void) {
+  int hart = (int)r_mhartid();
   uint64_t now = clint_read_mtime();
 
   do {
-    g_timer_next_deadline += (uint64_t)g_timer_interval_ticks;
-  } while (g_timer_next_deadline <= now);
+    g_timer_next_deadline[hart] += (uint64_t)g_timer_interval_ticks;
+  } while (g_timer_next_deadline[hart] <= now);
 
-  clint_write_mtimecmp((int)r_mhartid(), g_timer_next_deadline);
+  clint_write_mtimecmp(hart, g_timer_next_deadline[hart]);
 }
 
 static void timer_slot_clear(struct timer *timer) {
@@ -151,13 +154,21 @@ static void timer_check_expired(void) {
 }
 
 void timer_init(void) {
-  g_timer_ticks = 0;
-  g_timer_interval_ticks = timer_calibrate_interval(TIMER_INTERRUPT_HZ);
-  g_timer_next_deadline = 0;
-  spinlock_init(&g_timer_lock);
-  timer_list_init();
+  reg_t hart = r_mhartid();
 
-  timer_arm_first_interrupt();
+  if (hart == 0) {
+    g_timer_ticks = 0;
+    g_timer_interval_ticks = timer_calibrate_interval(TIMER_INTERRUPT_HZ);
+    for (int i = 0; i < MAXNUM_CPU; i++) {
+      g_timer_next_deadline[i] = 0;
+    }
+    spinlock_init(&g_timer_lock);
+    timer_list_init();
+  } else if (g_timer_interval_ticks == 0U) {
+    panic("timer init order");
+  }
+
+  timer_arm_first_interrupt_for_hart((int)hart);
 
   w_mie(r_mie() | MIE_MTIE);
   w_mstatus(r_mstatus() | MSTATUS_MIE);
@@ -191,15 +202,18 @@ void timer_delete(struct timer *timer) {
 uint32_t timer_tick_count(void) { return g_timer_ticks; }
 
 void timer_handler(void) {
+  reg_t hart = r_mhartid();
   uint32_t current_tick;
 
-  spin_lock(&g_timer_lock);
-  g_timer_ticks++;
-  current_tick = g_timer_ticks;
-  spin_unlock(&g_timer_lock);
+  if (hart == 0) {
+    spin_lock(&g_timer_lock);
+    g_timer_ticks++;
+    current_tick = g_timer_ticks;
+    spin_unlock(&g_timer_lock);
 
-  printf("tick: %d\n", (int)current_tick);
+    printf("tick: %d\n", (int)current_tick);
 
-  timer_check_expired();
+    timer_check_expired();
+  }
   timer_program_periodic_interrupt();
 }
