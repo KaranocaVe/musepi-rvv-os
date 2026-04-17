@@ -34,10 +34,15 @@
 #define uart_write_reg(reg, value) (*(UART_REG(reg)) = (value))
 
 #define UART_RX_BUFFER_SIZE 128U
+#define CONSOLE_NO_OWNER ((reg_t)(~(reg_t)0U))
 
 static volatile uint32_t g_rx_head = 0;
 static volatile uint32_t g_rx_tail = 0;
 static char g_rx_buffer[UART_RX_BUFFER_SIZE];
+static struct spinlock g_console_lock;
+static reg_t g_console_owner = CONSOLE_NO_OWNER;
+static uint32_t g_console_depth = 0;
+static uint32_t g_console_ready = 0;
 
 static inline uint32_t rx_next_index(uint32_t index) {
   index++;
@@ -52,6 +57,12 @@ static int uart_hw_try_getc(void) {
     return -1;
   }
   return uart_read_reg(RHR);
+}
+
+static inline int console_is_ready(void) { return g_console_ready != 0U; }
+
+static inline int console_owned_by_current_hart(void) {
+  return g_console_owner == r_mhartid() && g_console_depth != 0U;
 }
 
 static void uart_rx_push(char ch) {
@@ -98,16 +109,67 @@ void uart_init(void) {
   uart_write_reg(IER, uart_read_reg(IER) | (1 << 0));
 }
 
-int uart_putc(char ch) {
+void console_init(void) {
+  spinlock_init(&g_console_lock);
+  g_console_owner = CONSOLE_NO_OWNER;
+  g_console_depth = 0U;
+  g_console_ready = 1U;
+}
+
+void console_acquire(void) {
+  if (!console_is_ready()) {
+    return;
+  }
+
+  if (console_owned_by_current_hart()) {
+    g_console_depth++;
+    return;
+  }
+
+  spin_lock(&g_console_lock);
+  g_console_owner = r_mhartid();
+  g_console_depth = 1U;
+}
+
+void console_release(void) {
+  if (!console_is_ready()) {
+    return;
+  }
+
+  if (!console_owned_by_current_hart()) {
+    panic("console_release owner");
+  }
+
+  g_console_depth--;
+  if (g_console_depth == 0U) {
+    g_console_owner = CONSOLE_NO_OWNER;
+    spin_unlock(&g_console_lock);
+  }
+}
+
+int uart_putc_raw(char ch) {
   while ((uart_read_reg(LSR) & LSR_TX_IDLE) == 0) {
   }
   return uart_write_reg(THR, ch);
 }
 
-void uart_puts(const char *s) {
+void uart_puts_raw(const char *s) {
   while (*s) {
-    uart_putc(*s++);
+    uart_putc_raw(*s++);
   }
+}
+
+int uart_putc(char ch) {
+  console_acquire();
+  uart_putc_raw(ch);
+  console_release();
+  return 0;
+}
+
+void uart_puts(const char *s) {
+  console_acquire();
+  uart_puts_raw(s);
+  console_release();
 }
 
 int uart_getc(void) {
