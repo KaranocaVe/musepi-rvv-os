@@ -168,12 +168,14 @@ static int uart_vprintf(const char *fmt, va_list args) {
   va_list print_args;
   int size;
 
+  console_acquire();
+
   va_copy(count_args, args);
   size = format_to_buffer(NULL, 0, fmt, count_args);
   va_end(count_args);
 
   if ((size_t)size + 1 > sizeof(print_buffer)) {
-    uart_puts("error: output string size overflow\n");
+    uart_puts_raw("error: output string size overflow\n");
     while (1) {
     }
   }
@@ -182,7 +184,8 @@ static int uart_vprintf(const char *fmt, va_list args) {
   format_to_buffer(print_buffer, (size_t)size + 1, fmt, print_args);
   va_end(print_args);
 
-  uart_puts(print_buffer);
+  uart_puts_raw(print_buffer);
+  console_release();
   return size;
 }
 
@@ -198,7 +201,11 @@ int printf(const char *fmt, ...) {
 }
 
 void panic(const char *message) {
-  printf("panic: %s\n", message);
+  console_acquire();
+  uart_puts_raw("panic: ");
+  uart_puts_raw(message != NULL ? message : "(null)");
+  uart_puts_raw("\n");
+  console_release();
   while (1) {
   }
 }
