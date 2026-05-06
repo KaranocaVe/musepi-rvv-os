@@ -9,4 +9,4 @@ typedef unsigned long long uint64_t;
 typedef uint32_t reg_t;
 typedef uint32_t ptr_t;
 
-#endif /* __TYPES_H__ */
+#endif // __TYPES_H__
