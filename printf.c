@@ -1,18 +1,17 @@
 #include "os.h"
 
-/*
- * 轻量级 printf：
- * 只支持当前实验需要的 %d / %x / %p / %s / %c / %l*。
- */
+// 轻量级 printf，只支持当前实验需要的 %d / %x / %p / %s / %c / %l*。
 
 static char print_buffer[1000];
 
+// 向格式化缓冲写入一个字符，容量不足时只统计位置。
 static void buffer_putc(char *out, size_t capacity, size_t pos, char ch) {
   if (out && pos < capacity) {
     out[pos] = ch;
   }
 }
 
+// 输出字符串到格式化缓冲，NULL 指针显示为 "(null)"。
 static size_t emit_string(char *out, size_t capacity, size_t pos,
                           const char *text) {
   const char *s = text ? text : "(null)";
@@ -26,6 +25,7 @@ static size_t emit_string(char *out, size_t capacity, size_t pos,
   return pos;
 }
 
+// 输出有符号十进制整数到格式化缓冲。
 static size_t emit_decimal(char *out, size_t capacity, size_t pos, long value) {
   unsigned long magnitude;
   char digits[20];
@@ -53,6 +53,7 @@ static size_t emit_decimal(char *out, size_t capacity, size_t pos, long value) {
   return pos;
 }
 
+// 输出定宽十六进制整数，可选 0x 前缀。
 static size_t emit_hex(char *out, size_t capacity, size_t pos,
                        unsigned long value, int with_prefix) {
   int width = (int)(sizeof(unsigned long) * 2U);
@@ -74,8 +75,8 @@ static size_t emit_hex(char *out, size_t capacity, size_t pos,
   return pos;
 }
 
-static int format_to_buffer(char *out, size_t capacity, const char *fmt,
-                            va_list args) {
+// 轻量 vsnprintf，返回完整输出长度，容量不足时仍保证 NUL 结尾。
+int vsnprintf(char *out, size_t capacity, const char *fmt, va_list args) {
   int in_format = 0;
   int use_long = 0;
   size_t pos = 0;
@@ -163,6 +164,7 @@ static int format_to_buffer(char *out, size_t capacity, const char *fmt,
   return (int)pos;
 }
 
+// 在控制台锁保护下格式化并输出到 UART。
 static int uart_vprintf(const char *fmt, va_list args) {
   va_list count_args;
   va_list print_args;
@@ -171,7 +173,7 @@ static int uart_vprintf(const char *fmt, va_list args) {
   console_acquire();
 
   va_copy(count_args, args);
-  size = format_to_buffer(NULL, 0, fmt, count_args);
+  size = vsnprintf(NULL, 0, fmt, count_args);
   va_end(count_args);
 
   if ((size_t)size + 1 > sizeof(print_buffer)) {
@@ -181,7 +183,7 @@ static int uart_vprintf(const char *fmt, va_list args) {
   }
 
   va_copy(print_args, args);
-  format_to_buffer(print_buffer, (size_t)size + 1, fmt, print_args);
+  vsnprintf(print_buffer, (size_t)size + 1, fmt, print_args);
   va_end(print_args);
 
   uart_puts_raw(print_buffer);
@@ -189,7 +191,8 @@ static int uart_vprintf(const char *fmt, va_list args) {
   return size;
 }
 
-int printf(const char *fmt, ...) {
+// 内核格式化输出入口。
+int kprintf(const char *fmt, ...) {
   int result;
   va_list args;
 
@@ -200,6 +203,7 @@ int printf(const char *fmt, ...) {
   return result;
 }
 
+// 打印 panic 信息并停机。
 void panic(const char *message) {
   console_acquire();
   uart_puts_raw("panic: ");

@@ -1,8 +1,6 @@
 #include "os.h"
 
-/*
- * 这些符号由 mem.S 导出，值来自链接脚本中记录的内存布局。
- */
+// 这些符号由 mem.S 导出，值来自链接脚本中记录的内存布局。
 extern ptr_t TEXT_START;
 extern ptr_t TEXT_END;
 extern ptr_t DATA_START;
@@ -27,31 +25,39 @@ static ptr_t g_heap_start = 0;
 static ptr_t g_heap_end = 0;
 static uint32_t g_heap_size = 0;
 
+// 将 value 向上对齐到 alignment 边界。
 static inline ptr_t align_up(ptr_t value, uint32_t alignment) {
   ptr_t mask = (ptr_t)(alignment - 1U);
   return (value + mask) & ~mask;
 }
 
+// 将 32 位整数向下对齐到 alignment 边界。
 static inline uint32_t align_down_u32(uint32_t value, uint32_t alignment) {
   return value & ~(alignment - 1U);
 }
 
+// 把堆内地址解释为 32 位边界标记指针。
 static inline uint32_t *heap_word(ptr_t address) { return (uint32_t *)address; }
 
+// 读取内存块头部标记。
 static inline uint32_t block_tag(ptr_t block) { return *heap_word(block); }
 
+// 返回内存块大小，不包含 used 标志位。
 static inline uint32_t block_size(ptr_t block) {
   return block_tag(block) & ~BLOCK_USED_FLAG;
 }
 
+// 判断内存块是否已分配。
 static inline int block_is_used(ptr_t block) {
   return (block_tag(block) & BLOCK_USED_FLAG) != 0;
 }
 
+// 返回内存块可交给调用者使用的 payload 地址。
 static inline ptr_t block_payload(ptr_t block) {
   return block + BLOCK_TAG_SIZE;
 }
 
+// 返回下一个物理相邻内存块地址；越过堆尾时返回 0。
 static inline ptr_t block_next(ptr_t block) {
   ptr_t next = block + block_size(block);
 
@@ -62,6 +68,7 @@ static inline ptr_t block_next(ptr_t block) {
   return next;
 }
 
+// 返回前一个物理相邻内存块地址；无法验证时返回 0。
 static inline ptr_t block_prev(ptr_t block) {
   if (block == g_heap_start) {
     return 0;
@@ -77,6 +84,7 @@ static inline ptr_t block_prev(ptr_t block) {
   return block - prev_size;
 }
 
+// 同时写入块头和块尾边界标记。
 static inline void block_write(ptr_t block, uint32_t size, int used) {
   uint32_t tag = size | (used ? BLOCK_USED_FLAG : 0U);
 
@@ -84,6 +92,7 @@ static inline void block_write(ptr_t block, uint32_t size, int used) {
   *heap_word(block + size - BLOCK_TAG_SIZE) = tag;
 }
 
+// 校验块地址、大小和尾部标记是否一致。
 static inline int block_is_valid(ptr_t block) {
   uint32_t tag;
   uint32_t size;
@@ -106,6 +115,7 @@ static inline int block_is_valid(ptr_t block) {
   return *heap_word(block + size - BLOCK_TAG_SIZE) == tag;
 }
 
+// 使用 first-fit 策略查找可容纳 required_size 的空闲块。
 static ptr_t find_fit(uint32_t required_size) {
   ptr_t block = g_heap_start;
 
@@ -126,6 +136,7 @@ static ptr_t find_fit(uint32_t required_size) {
   return 0;
 }
 
+// 按 required_size 分裂块；剩余空间过小时直接分配整个块。
 static void split_block(ptr_t block, uint32_t required_size) {
   uint32_t current_size = block_size(block);
   uint32_t remaining_size = current_size - required_size;
@@ -139,6 +150,7 @@ static void split_block(ptr_t block, uint32_t required_size) {
   block_write(block, current_size, 1);
 }
 
+// 与前后相邻空闲块合并，并返回合并后的块起点。
 static ptr_t coalesce_block(ptr_t block) {
   ptr_t next = block_next(block);
   ptr_t prev;
@@ -161,11 +173,9 @@ static ptr_t coalesce_block(ptr_t block) {
   return block;
 }
 
-/*
- * 初始化按字节分配的内核堆。
- * - 仍把堆起点对齐到页边界，便于在 GDB 中观察地址
- * - 整个堆初始视为一个大空闲块，由 kmalloc/kfree 负责切分和合并
- */
+// 初始化按字节分配的内核堆。
+// 堆起点仍对齐到页边界，便于在 GDB 中观察地址；整个堆初始视为一个
+// 大空闲块，由 kmalloc/kfree 负责切分和合并。
 void page_init(void) {
   ptr_t heap_aligned_start = align_up(HEAP_START, HEAP_REGION_ALIGN);
   uint32_t skipped_bytes = (uint32_t)(heap_aligned_start - HEAP_START);
@@ -186,17 +196,18 @@ void page_init(void) {
 
   block_write(g_heap_start, g_heap_size, 0);
 
-  printf("heap start = %p (aligned %p), heap size = 0x%lx,\n"
-         "usable bytes = %d\n",
-         HEAP_START, heap_aligned_start, HEAP_SIZE, g_heap_size);
+  kprintf("heap start = %p (aligned %p), heap size = 0x%lx,\n"
+          "usable bytes = %d\n",
+          HEAP_START, heap_aligned_start, HEAP_SIZE, g_heap_size);
 
-  printf("TEXT:   %p -> %p\n", TEXT_START, TEXT_END);
-  printf("RODATA: %p -> %p\n", RODATA_START, RODATA_END);
-  printf("DATA:   %p -> %p\n", DATA_START, DATA_END);
-  printf("BSS:    %p -> %p\n", BSS_START, BSS_END);
-  printf("HEAP:   %p -> %p\n", g_heap_start, g_heap_end);
+  kprintf("TEXT:   %p -> %p\n", TEXT_START, TEXT_END);
+  kprintf("RODATA: %p -> %p\n", RODATA_START, RODATA_END);
+  kprintf("DATA:   %p -> %p\n", DATA_START, DATA_END);
+  kprintf("BSS:    %p -> %p\n", BSS_START, BSS_END);
+  kprintf("HEAP:   %p -> %p\n", g_heap_start, g_heap_end);
 }
 
+// 分配 size 字节内核堆内存，失败时返回 NULL。
 void *kmalloc(size_t size) {
   uint32_t payload_size;
   uint32_t required_size;
@@ -232,6 +243,7 @@ void *kmalloc(size_t size) {
   return (void *)block_payload(block);
 }
 
+// 释放 kmalloc 返回的指针；非法指针会被忽略。
 void kfree(void *ptr) {
   ptr_t payload = (ptr_t)ptr;
   ptr_t block;
@@ -252,34 +264,35 @@ void kfree(void *ptr) {
   coalesce_block(block);
 }
 
+// 简单碎片化测试，验证释放后大块分配能复用合并后的空间。
 void kmalloc_fragmentation_test(void) {
   enum { BLOCK_COUNT = 50, BLOCK_SIZE = 64 };
 
   void *blocks[BLOCK_COUNT];
   void *large_block;
 
-  printf("\n=== Fragmentation Test ===\n");
-  printf("Step 1: Allocating 50 blocks (64 bytes)...\n");
+  kprintf("\n=== Fragmentation Test ===\n");
+  kprintf("Step 1: Allocating 50 blocks (64 bytes)...\n");
 
   for (int i = 0; i < BLOCK_COUNT; i++) {
     blocks[i] = kmalloc(BLOCK_SIZE);
     if (!blocks[i]) {
-      printf("Allocation failed at block %d\n", i);
+      kprintf("Allocation failed at block %d\n", i);
       return;
     }
   }
 
-  printf("First Block Addr: %p\n", blocks[0]);
-  printf("Last  Block Addr: %p\n", blocks[BLOCK_COUNT - 1]);
+  kprintf("First Block Addr: %p\n", blocks[0]);
+  kprintf("Last  Block Addr: %p\n", blocks[BLOCK_COUNT - 1]);
 
-  printf("\nStep 2: Freeing ALL 50 blocks...\n");
+  kprintf("\nStep 2: Freeing ALL 50 blocks...\n");
   for (int i = 0; i < BLOCK_COUNT; i++) {
     kfree(blocks[i]);
   }
 
-  printf("\nStep 3: Allocating 1000 bytes...\n");
+  kprintf("\nStep 3: Allocating 1000 bytes...\n");
   large_block = kmalloc(1000);
-  printf("New Block Addr: %p\n", large_block);
+  kprintf("New Block Addr: %p\n", large_block);
 
   if (large_block) {
     kfree(large_block);
