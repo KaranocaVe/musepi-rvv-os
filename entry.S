@@ -1,10 +1,13 @@
 #define LOAD		lw
 #define STORE		sw
 #define SIZE_REG	4
+/* 只允许 switch_to() 覆盖返回模式和中断恢复位，保留 mstatus 其他状态。 */
+#define MSTATUS_SWITCH_MASK	((3 << 11) | (1 << 7))
 
 /*
  * 保存当前任务的通用寄存器。
- * 上下文结构必须与 os.h 中 struct context 的字段顺序严格一致。
+ * 上下文结构必须与 os.h 中 struct context 的字段顺序严格一致；
+ * pc/mstatus 在 trap_vector 中额外保存。
  */
 .macro reg_save base
 	STORE ra,   0*SIZE_REG(\base)
@@ -78,8 +81,8 @@
 .text
 
 /*
- * traps and exceptions while in machine mode land here.
- * trap_init() will set mtvec to trap_vector.
+ * 所有陷入都进入这里。mscratch 始终保存当前 hart 的 struct context *，
+ * t6 通过 csrrw 临时换出作为保存/恢复基址。
  */
 .globl trap_vector
 .balign 4
@@ -93,11 +96,14 @@ trap_vector:
 
 	csrr	a0, mepc
 	STORE	a0, 31*SIZE_REG(t5)
+	csrr	a0, mstatus
+	STORE	a0, 32*SIZE_REG(t5)
 
 	csrw	mscratch, t5
 
 	csrr	a0, mepc
 	csrr	a1, mcause
+	csrr	a2, mscratch
 	call	trap_handler
 
 	csrw	mepc, a0
@@ -110,8 +116,9 @@ trap_vector:
  * void switch_to(struct context *next);
  * a0 = next
  *
- * preemptive 调度下，当前任务现场总是先由 trap_vector 保存，
- * 因此 switch_to() 只负责装载“下一个任务”的上下文并通过 mret 进入。
+ * 当前任务现场总是由 trap_vector 保存。
+ * switch_to() 只装载“下一个任务”的上下文，并用该上下文中的 pc/mstatus
+ * 决定 mret 返回地址、返回模式和中断状态。
  */
 .globl switch_to
 .balign 4
@@ -120,6 +127,11 @@ switch_to:
 	csrw	mscratch, a0
 	LOAD	t0, 31*SIZE_REG(a0)
 	csrw	mepc, t0
+	LOAD	t0, 32*SIZE_REG(a0)
+	li	t1, MSTATUS_SWITCH_MASK
+	csrc	mstatus, t1
+	and	t0, t0, t1
+	csrs	mstatus, t0
 	mv	t6, a0
 	reg_restore t6
 	mret

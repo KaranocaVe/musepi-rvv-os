@@ -8,7 +8,6 @@
 #include "riscv.h"
 #include "types.h"
 
-/* 串口输出 */
 extern int uart_putc(char ch);
 extern void uart_puts(const char *s);
 extern int uart_getc(void);
@@ -18,18 +17,19 @@ extern void console_init(void);
 extern void console_acquire(void);
 extern void console_release(void);
 
-/* 格式化输出 */
-extern int printf(const char *fmt, ...);
 extern void panic(const char *message);
 
-/* 按字节粒度分配的内核堆 */
+// 按字节粒度分配的内核堆。
 extern void *kmalloc(size_t size);
 extern void kfree(void *p);
 extern void kmalloc_fragmentation_test(void);
 
-/* 任务管理 */
+// 任务管理。
 typedef void (*task_entry_t)(void);
 
+
+// trap_vector/switch_to 按此布局保存和恢复寄存器。
+// gp/tp、pc 和 mstatus 都属于接口契约，调整字段顺序必须同步 entry.S。
 struct context {
   reg_t ra;
   reg_t sp;
@@ -63,6 +63,7 @@ struct context {
   reg_t t5;
   reg_t t6;
   reg_t pc;
+  reg_t mstatus;
 };
 
 extern void sched_init(void);
@@ -71,16 +72,17 @@ extern void sched_start(void);
 extern int sched_can_preempt(void);
 extern void schedule(void);
 extern int task_create(task_entry_t entry, uint32_t priority);
+                                  uint32_t flags);
 extern void task_yield(void);
 extern void task_delay(volatile int count);
 
-/* trap / exception */
+// 陷入与异常。
 extern void trap_init(void);
 extern void trap_test(void);
 extern void timer_init(void);
 extern void timer_handler(void);
 
-/* software timer */
+// 软件定时器。
 struct timer {
   void (*func)(void *arg);
   void *arg;
@@ -89,12 +91,12 @@ struct timer {
 };
 extern struct timer *timer_create(void (*handler)(void *arg), void *arg,
                                   uint32_t timeout);
-extern struct timer *timer_create_periodic(void (*handler)(void *arg), void *arg,
-                                           uint32_t period);
+extern struct timer *timer_create_periodic(void (*handler)(void *arg),
+                                           void *arg, uint32_t period);
 extern void timer_delete(struct timer *timer);
 extern uint32_t timer_tick_count(void);
 
-/* spinlock */
+// 自旋锁。
 struct spinlock {
   volatile uint32_t locked;
   uint32_t irq_enabled;
@@ -104,9 +106,9 @@ extern void spinlock_init(struct spinlock *lock);
 extern void spin_lock(struct spinlock *lock);
 extern void spin_unlock(struct spinlock *lock);
 
-/* external interrupt / uart input */
+// 外部中断与 UART 输入。
 extern void plic_init(void);
 extern int plic_claim(void);
 extern void plic_complete(int irq);
 
-#endif /* __OS_H__ */
+#endif // __OS_H__
