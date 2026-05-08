@@ -8,15 +8,20 @@
 #include "riscv.h"
 #include "types.h"
 
+// 串口与控制台输出。uart_read() 面向 read 系统调用，不绕过接收缓冲。
 extern int uart_putc(char ch);
 extern void uart_puts(const char *s);
 extern int uart_getc(void);
+extern int uart_read(char *buf, uint32_t count);
 extern int uart_putc_raw(char ch);
 extern void uart_puts_raw(const char *s);
 extern void console_init(void);
 extern void console_acquire(void);
 extern void console_release(void);
 
+// 教学内核的轻量格式化输出，内核侧统一使用 kprintf。
+extern int vsnprintf(char *out, size_t capacity, const char *fmt, va_list args);
+extern int kprintf(const char *fmt, ...);
 extern void panic(const char *message);
 
 // 按字节粒度分配的内核堆。
@@ -81,6 +86,7 @@ extern void trap_init(void);
 extern void trap_test(void);
 extern void timer_init(void);
 extern void timer_handler(void);
+extern void do_syscall(struct context *cxt);
 
 // 软件定时器。
 struct timer {
