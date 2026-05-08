@@ -27,9 +27,15 @@ _start:
 	bltu	a0, a1, 1b
 2:
 	# 第 7 次实验起，schedule() / switch_to() 会通过 mret 进入任务。
-	# 这里预先把返回模式固定为 machine mode，并把 MPIE 置 1，
-	# 这样首次 mret 后任务上下文即可带着中断开启状态运行。
-	li	t0, 3 << 11 | 1 << 7
+	# 第 9 次实验起，用户任务通过 mret 进入 U-mode；PMP 放开
+	# 32-bit 物理地址空间，便于教学内核在同地址空间里访问用户缓冲区。
+	li	t0, 0xffffffff
+	csrw	pmpaddr0, t0
+	li	t0, 0xf
+	csrw	pmpcfg0, t0
+	li	t0, 3 << 11
+	csrc	mstatus, t0
+	li	t0, 1 << 7
 	csrs	mstatus, t0
 
 	j	start_kernel
@@ -42,7 +48,13 @@ secondary_wait:
 	lw	t3, 0(t1)
 	beqz	t3, 1b
 	sw	zero, 0(t1)
-	li	t0, 3 << 11 | 1 << 7
+	li	t0, 0xffffffff
+	csrw	pmpaddr0, t0
+	li	t0, 0xf
+	csrw	pmpcfg0, t0
+	li	t0, 3 << 11
+	csrc	mstatus, t0
+	li	t0, 1 << 7
 	csrs	mstatus, t0
 	j	secondary_hart_main
 
