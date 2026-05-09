@@ -1,0 +1,61 @@
+#include "syscall.h"
+#include "os.h"
+
+#define SYS_WRITE_MAX 1024U
+
+// 将当前 hart id 写入用户提供的指针，成功返回 0。
+static int sys_gethid(unsigned int *ptr_hid) {
+  if (ptr_hid == NULL) {
+    return -1;
+  }
+
+  *ptr_hid = (unsigned int)r_mhartid();
+  return 0;
+}
+
+// 将用户缓冲区内容写到控制台，返回实际写出的字节数。
+static int sys_write(const char *buf, uint32_t count) {
+  uint32_t written = 0;
+
+  if (buf == NULL) {
+    return -1;
+  }
+
+  if (count > SYS_WRITE_MAX) {
+    count = SYS_WRITE_MAX;
+  }
+
+  // 所有用户输出都经过同一把控制台锁，避免多 hart 字符级交织。
+  console_acquire();
+  for (written = 0; written < count; written++) {
+    uart_putc_raw(buf[written]);
+  }
+  console_release();
+
+  return (int)written;
+}
+
+// 根据保存在上下文中的系统调用号分发，并把返回值写回 a0。
+void do_syscall(struct context *cxt) {
+  uint32_t syscall_num;
+
+  if (cxt == NULL) {
+    panic("do_syscall null context");
+  }
+
+  // usys.S 使用 a7 传系统调用号，a0/a1 传参数，返回值写回 a0。
+  syscall_num = cxt->a7;
+  switch (syscall_num) {
+  case SYS_gethid:
+    cxt->a0 = (reg_t)sys_gethid((unsigned int *)cxt->a0);
+    break;
+  case SYS_write:
+    cxt->a0 = (reg_t)sys_write((const char *)cxt->a0, cxt->a1);
+    break;
+    break;
+  default:
+    kprintf("Unknown syscall no: %d\n", (int)syscall_num);
+    cxt->a0 = (reg_t)-1;
+    break;
+  }
+}
