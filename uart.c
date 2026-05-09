@@ -209,6 +209,33 @@ int uart_getc(void) {
   return ch;
 }
 
+// 从 UART 软件接收缓冲最多读取 count 字节，返回实际读取字节数。
+int uart_read(char *buf, uint32_t count) {
+  uint32_t total = 0;
+
+  if (buf == NULL) {
+    return -1;
+  }
+
+  // 输入通常由 uart_isr() 放入环形缓冲；这里再主动 drain 一次硬件 FIFO，
+  // 避免前台任务轮询 read() 时因为中断尚未到达而漏读。
+  spin_lock(&g_rx_lock);
+  uart_rx_drain_hardware_locked();
+  while (total < count) {
+    int ch = uart_rx_pop();
+
+    if (ch < 0) {
+      break;
+    }
+
+    buf[total] = (char)ch;
+    total++;
+  }
+  spin_unlock(&g_rx_lock);
+
+  return (int)total;
+}
+
 // UART 外部中断处理入口，把硬件 FIFO 中的输入搬入软件缓冲。
 void uart_isr(void) {
   spin_lock(&g_rx_lock);
