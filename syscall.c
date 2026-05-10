@@ -2,6 +2,7 @@
 #include "os.h"
 
 #define SYS_WRITE_MAX 1024U
+#define SYS_READ_MAX 1024U
 
 // 将当前 hart id 写入用户提供的指针，成功返回 0。
 static int sys_gethid(unsigned int *ptr_hid) {
@@ -35,6 +36,24 @@ static int sys_write(const char *buf, uint32_t count) {
   return (int)written;
 }
 
+// 从全局 UART 输入缓冲读取数据；只有前台任务可以读取。
+static int sys_read(char *buf, uint32_t count) {
+  if (buf == NULL) {
+    return -1;
+  }
+
+  // 固定前台任务模型：只有前台任务可以消费全局键盘输入。
+  if (!task_current_is_foreground()) {
+    return -1;
+  }
+
+  if (count > SYS_READ_MAX) {
+    count = SYS_READ_MAX;
+  }
+
+  return uart_read(buf, count);
+}
+
 // 根据保存在上下文中的系统调用号分发，并把返回值写回 a0。
 void do_syscall(struct context *cxt) {
   uint32_t syscall_num;
@@ -52,6 +71,8 @@ void do_syscall(struct context *cxt) {
   case SYS_write:
     cxt->a0 = (reg_t)sys_write((const char *)cxt->a0, cxt->a1);
     break;
+  case SYS_read:
+    cxt->a0 = (reg_t)sys_read((char *)cxt->a0, cxt->a1);
     break;
   default:
     kprintf("Unknown syscall no: %d\n", (int)syscall_num);
