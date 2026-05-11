@@ -183,3 +183,109 @@ int printf(const char *fmt, ...) {
   (void)write(buf, count);
   return len;
 }
+
+// 最小 scanf 实现：支持 %s/%d/%c、字段宽度、%% 和普通字符匹配。
+// 不支持 scanset、长度修饰符、浮点和完整 EOF 语义。
+int scanf(const char *fmt, ...) {
+  va_list args;
+  int matched = 0;
+
+  if (fmt == NULL) {
+    return -1;
+  }
+
+  va_start(args, fmt);
+  while (*fmt != '\0') {
+    if (user_isspace(*fmt)) {
+      while (user_isspace(*fmt)) {
+        fmt++;
+      }
+      if (scan_skip_input_space() < 0) {
+        matched = (matched == 0) ? -1 : matched;
+        break;
+      }
+      continue;
+    }
+
+    if (*fmt != '%') {
+      char ch;
+      if (read_char_blocking(&ch) < 0) {
+        matched = -1;
+        break;
+      }
+      if (ch != *fmt) {
+        scan_unread_char(ch);
+        break;
+      }
+      fmt++;
+      continue;
+    }
+
+    fmt++;
+    if (*fmt == '%') {
+      char ch;
+      if (read_char_blocking(&ch) < 0) {
+        matched = -1;
+        break;
+      }
+      if (ch != '%') {
+        scan_unread_char(ch);
+        break;
+      }
+      fmt++;
+      continue;
+    }
+
+    int width = 0;
+    while (user_isdigit(*fmt)) {
+      width = width * 10 + (int)(*fmt - '0');
+      fmt++;
+    }
+
+    switch (*fmt) {
+    case 's': {
+      char *dst = va_arg(args, char *);
+      int limit = width > 0 ? width : USER_SCAN_DEFAULT_WIDTH;
+      int ret = scan_string(dst, limit);
+      if (ret <= 0) {
+        matched = (ret < 0 && matched == 0) ? -1 : matched;
+        va_end(args);
+        return matched;
+      }
+      matched++;
+      break;
+    }
+    case 'd': {
+      int *dst = va_arg(args, int *);
+      int ret = scan_decimal(dst, width > 0 ? width : -1);
+      if (ret <= 0) {
+        matched = (ret < 0 && matched == 0) ? -1 : matched;
+        va_end(args);
+        return matched;
+      }
+      matched++;
+      break;
+    }
+    case 'c': {
+      char *dst = va_arg(args, char *);
+      int count = width > 0 ? width : 1;
+      for (int i = 0; i < count; i++) {
+        if (read_char_blocking(&dst[i]) < 0) {
+          matched = (matched == 0) ? -1 : matched;
+          va_end(args);
+          return matched;
+        }
+      }
+      matched++;
+      break;
+    }
+    default:
+      va_end(args);
+      return matched;
+    }
+    fmt++;
+  }
+  va_end(args);
+
+  return matched;
+}
