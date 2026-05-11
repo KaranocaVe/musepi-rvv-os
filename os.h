@@ -32,6 +32,8 @@ extern void kmalloc_fragmentation_test(void);
 // 任务管理。
 typedef void (*task_entry_t)(void);
 
+// 标记前台任务。只有前台任务可以通过 read 系统调用消费键盘输入。
+#define TASK_FLAG_FOREGROUND 1U
 
 // trap_vector/switch_to 按此布局保存和恢复寄存器。
 // gp/tp、pc 和 mstatus 都属于接口契约，调整字段顺序必须同步 entry.S。
@@ -77,7 +79,9 @@ extern void sched_start(void);
 extern int sched_can_preempt(void);
 extern void schedule(void);
 extern int task_create(task_entry_t entry, uint32_t priority);
+extern int task_create_with_flags(task_entry_t entry, uint32_t priority,
                                   uint32_t flags);
+extern int task_current_is_foreground(void);
 extern void task_yield(void);
 extern void task_delay(volatile int count);
 
