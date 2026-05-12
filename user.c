@@ -9,6 +9,7 @@
 #define TASK_MID_DELAY 280
 #define TASK_HIGH_DELAY 220
 #define TASK_REPORT_INTERVAL 16U
+#define TASK_CMD_PRIORITY 8U
 
 struct alarm_spec {
   const char *message;
@@ -95,6 +96,32 @@ static void worker_task(const char *name, uint32_t priority,
   }
 }
 
+// 前台命令任务，循环读取并回显用户输入。
+static void task_cmd(void) {
+  char cmd_buf[128];
+  unsigned int hart = 0;
+
+  (void)gethid(&hart);
+  printf("Hart %d: Task cmd Created!\n", (int)hart);
+
+  while (1) {
+    int matched;
+
+    printf("What should I do? ");
+    matched = scanf("%127s", cmd_buf);
+    if (matched == 1) {
+      int len = 0;
+
+      while (cmd_buf[len] != '\0') {
+        len++;
+      }
+
+      (void)gethid(&hart);
+      printf("Hart %d: The cmd is %s (len=%d)\n", (int)hart, cmd_buf, len);
+    }
+  }
+}
+
 // 低优先级后台任务入口。
 static void task_l1_a(void) {
   worker_task("L1-A", TASK_LOW_PRIORITY, TASK_LOW_DELAY);
@@ -116,9 +143,12 @@ void os_main(void) {
   g_alarm_oneshot_5.handle = create_alarm_or_panic(&g_alarm_oneshot_5);
   g_alarm_oneshot_7.handle = create_alarm_or_panic(&g_alarm_oneshot_7);
 
+  create_task_or_panic(task_cmd, TASK_CMD_PRIORITY, TASK_FLAG_FOREGROUND);
   create_task_or_panic(task_l1_a, TASK_LOW_PRIORITY, 0U);
   create_task_or_panic(task_l2_a, TASK_MID_PRIORITY, 0U);
   create_task_or_panic(task_l4_a, TASK_HIGH_PRIORITY, 0U);
 
-  kprintf("syscall worker demo ready: harts=%d, tasks=%d\n", 3, 3);
+  kprintf(
+      "syscall demo ready: harts=%d, tasks=%d, syscalls=gethid/write/read\n", 3,
+      4);
 }
