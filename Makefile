@@ -26,6 +26,7 @@ SRCS_ASM = \
 	start.S \
 	mem.S \
 	entry.S \
+	usys.S \
 
 SRCS_C = \
 	kernel.c \
@@ -37,6 +38,8 @@ SRCS_C = \
 	plic.c \
 	lock.c \
 	timer.c \
+	syscall.c \
+	userlib.c \
 	user.c \
 
 OBJS_ASM := $(addprefix ${OUTPUT_PATH}/, $(patsubst %.S, %.o, ${SRCS_ASM}))
