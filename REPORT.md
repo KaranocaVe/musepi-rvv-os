@@ -1201,3 +1201,181 @@ tick: 7
 | 多核启动栈布局 | 32d167c | 在 `start.S` 中让所有 hart 使用各自栈空间，并为后续次核放行建立基础 |
 | 次核启动与接线 | 3232974 | 在 `kernel.c` 中改为启动三个 hart，并整理控制台一次性初始化路径 |
 | 多核 bootstrap 演示 | d034195 | 在 `user.c` 中加入多 hart 启动阶段演示与软件定时器接线验证逻辑 |
+
+## 📝 第 9 次实验
+
+本次实验在第 8 次实验已经具备 SMP、抢占式调度、自旋锁和 UART 中断输入的基础上，继续向上完成用户态系统调用与用户态 I/O 库。实验目标不是简单地在内核里直接调用串口函数，而是建立一条完整路径：用户任务运行在 U-mode，通过 `ecall` 进入机器模式 trap；trap 保存完整上下文后把 `struct context *` 交给 `trap_handler()`；内核根据 `a7` 中的系统调用号分发 `gethid/write/read`；系统调用返回值再写回 `a0`，最后通过 `mret` 回到用户任务继续执行。这样，第 9 次实验把“用户程序”和“内核服务”的边界正式区分开来，为后续更完整的用户态运行时、命令行和进程管理打下基础。
+
+**题目要求**
+
+以 `code/task` 现有多核调度、trap 和 UART 输入输出基础为起点，完成以下内容：
+
+- 自己实现 `gethid` 系统调用，使用户任务能够获取当前 hart id。
+- 自己实现 `write` 系统调用，并通过锁解决多核输出冲突。
+- 自己实现 `read` 系统调用，并通过锁解决 UART 输入缓冲的多核竞争。
+- 自己实现用户态库函数 `printf`、`scanf`，函数参数形式符合 C 语言标准库的可变参数接口。
+- 区分前台和后台任务，只有前台任务才能读取输入数据，后台任务调用 `read` 应被拒绝。
+
+**完成情况**
+
+已完成第 9 次实验要求的主体功能。系统调用编号统一定义在 `syscall.h` 中，当前包含 `SYS_gethid=1`、`SYS_write=2` 和 `SYS_read=3`。用户态入口由 `usys.S` 提供：`gethid()`、`write()`、`read()` 都按照 RISC-V 调用约定使用 `a0/a1` 传递参数，使用 `a7` 传递系统调用号，然后执行 `ecall` 进入内核。对应地，`entry.S` 的 trap 保存路径会保存通用寄存器、`mepc` 和 `mstatus`，并把 `mepc`、`mcause` 和当前上下文指针传给 `trap_handler()`；`trap.c` 在识别到 U-mode `ecall` 后调用 `do_syscall()`，再把返回 PC 推进 4 字节，确保用户任务从 `ecall` 后继续运行。由于任务初始 `mstatus` 设置为 `MPP=0` 且 `MPIE=1`，用户任务通过 `mret` 进入 U-mode，系统调用则通过 8 号异常回到内核，这条用户态到内核态的路径已经闭合。
+
+`gethid` 系统调用由 `syscall.c` 中的 `sys_gethid()` 实现。它接收用户传入的 `unsigned int *`，在指针非空时写入当前 `r_mhartid()`，并返回 `0` 表示成功。用户演示任务不再直接读取机器模式 CSR，而是调用 `gethid(&hart)` 后通过用户态 `printf()` 打印 `Hart X`，从而证明 hart id 获取已经走系统调用路径。`write` 系统调用由 `sys_write()` 实现，接收用户缓冲区和长度，最多写出 `SYS_WRITE_MAX` 字节；写出过程使用 `console_acquire()` / `console_release()` 包裹，并通过 `uart_putc_raw()` 输出。这里没有让每个字符各自加锁，而是在整个写调用期间持有控制台锁，因此用户态 `printf()` 的整段输出不会被其他 hart 打断成字符级碎片。结合第 8 次实验已经实现的可重入控制台锁，即使 `panic()`、`kprintf()` 或用户 `write()` 路径嵌套调用串口输出，也不会在同一 hart 上自锁。
+
+`read` 系统调用由 `sys_read()` 实现，读取的数据来源是 `uart.c` 中的全局 UART 接收环形缓冲。UART 外部中断到来后，`uart_isr()` 会领取硬件 FIFO 中的字符并写入 `g_rx_buffer[]`；用户任务调用 `read()` 时，内核侧 `uart_read()` 也会先主动 drain 一次硬件 FIFO，再从软件缓冲中取出最多 `count` 字节。`uart_isr()` 和 `uart_read()` 共享同一把 `g_rx_lock`，因此中断写入、前台任务读取以及多 hart 并发进入读取路径时，环形缓冲的 `head/tail` 都不会被竞争破坏。输入中的 `\r` 会被规范化为 `\n`，便于后续用户态 `scanf()` 按行或按空白分隔处理。
+
+前后台任务区分由调度器维护。`os.h` 中新增 `TASK_FLAG_FOREGROUND`，`sched.c` 新增 `task_create_with_flags()` 和 `task_current_is_foreground()`；普通 `task_create()` 默认创建后台任务，只有显式传入 `TASK_FLAG_FOREGROUND` 的任务才具备读取输入的资格。`sys_read()` 在真正读取 UART 缓冲前会调用 `task_current_is_foreground()` 判断当前 hart 上运行的任务属性，若不是前台任务则直接返回 `-1`。实验演示中，`task_cmd` 作为唯一前台命令任务创建，而 `L1/L2/L4` 三个 worker 均为后台任务；后台任务启动后会主动尝试一次 `read()`，并打印 `background read denied`，从输出上直接证明“后台任务不能读取输入”的策略已经生效。
+
+用户态 I/O 库位于 `userlib.c`。`printf(const char *fmt, ...)` 采用 C 标准库一致的可变参数函数签名，内部使用共享的轻量 `vsnprintf()` 把格式化结果写入用户栈上的局部缓冲区，再通过 `write(buf, len)` 进入内核输出，因此用户态输出不会直接触碰 UART MMIO 或机器模式 CSR。`scanf(const char *fmt, ...)` 也采用标准可变参数形式，实现了实验所需的最小 C 风格扫描能力：支持 `%s`、`%d`、`%c`、字段宽度、`%%` 和普通字符匹配；其中 `%s/%d` 会跳过前导空白，`%c` 不跳过空白，并使用一个字符的 pushback 机制保留已经读到但尚未消费的分隔符。需要说明的是，本次实验并未追求完整 libc 级别的 `scanf`，例如 scanset、长度修饰符、浮点数和完整 EOF 语义均不在当前实现范围内；但函数参数形式和实验所需命令读取场景已经符合课程要求。
+
+最终用户任务组织在 `user.c` 中完成：`os_main()` 先保留第 8 次实验的 `3/5/7` 软件定时器，再创建一个前台 `task_cmd` 和三个后台 worker。前台任务启动后调用 `gethid()` 打印当前 hart，然后循环执行 `scanf("%127s", cmd_buf)`，输入成功后通过 `printf("Hart %d: The cmd is %s (len=%d)\n", ...)` 回显命令。后台 worker 则使用 `gethid()` 报告自己运行在哪个 hart 上，并通过一次失败的 `read()` 验证后台输入权限被拒绝。实际 QEMU 测试中连续输入 `dir`、`help` 都能被前台任务读取并回显，同时后台任务输出不出现字符级串扰，说明 `gethid/write/read`、用户态 `printf/scanf`、前后台读取策略以及多核锁保护已经在同一个系统中稳定工作。
+
+**提交编号**
+
+本次实验的最终提交编号为：febddff
+
+**执行输出（节选）**
+
+QEMU 中以 `-smp 3` 运行，并向串口输入 `dir`、`help` 后，可以观察到如下输出：
+
+```text
+Hello, World!
+heap start = 0x8000b5e1 (aligned 0x8000c000), heap size = 0x07ff4a1f,
+usable bytes = 134168576
+TEXT:   0x80000000 -> 0x800075b8
+RODATA: 0x800075b8 -> 0x80007dfc
+DATA:   0x80008000 -> 0x80008038
+BSS:    0x80008040 -> 0x8000b5e1
+HEAP:   0x8000c000 -> 0x88000000
+syscall demo ready: harts=3, tasks=4, syscalls=gethid/write/read
+Hart 0: Task cmd Created!
+Task L4-A: Created! priority=4
+What should I do? Task L1-A: Created! priority=1
+Task L4-A: background read denied
+Task L1-A: background read denied
+Task L1-A: Running on hart 1, local=1
+Task L4-A: Running on hart 2, local=1
+Hart 0: The cmd is dir (len=3)
+What should I do? Hart 0: The cmd is help (len=4)
+What should I do? tick: 1
+Task L2-A: Created! priority=2
+Task L2-A: background read denied
+Task L2-A: Running on hart 1, local=1
+tick: 3
+~~~~~~~~~software timer 3 ~~~~~~~~~~
+tick: 5
+~~~~~~~~~software timer 5 ~~~~~~~~~~
+tick: 7
+~~~~~~~~~software timer 7 ~~~~~~~~~~
+```
+
+从上述输出可以直接看出：前台命令任务能够反复读取并回显输入；后台任务调用 `read` 后被拒绝；用户态输出在多个 hart 并发运行时仍保持完整；第 8 次实验保留的软件定时器也没有被第 9 次系统调用改造破坏。因此，第 9 次实验的五项要求均已完成。
+
+### 👤 周士俊（karanocave）
+
+**✉️ 提交邮箱**：16198271+karanocave@user.noreply.gitee.com
+
+#### 📌 任务分工
+
+| 任务模块 | 任务描述 |
+| :--- | :--- |
+| 系统调用总体集成 | 负责把用户态入口、trap 分发、内核 syscall 表和现有运行时基础设施整合到主线 |
+| 前后台任务模型 | 负责在调度器中加入前台任务标志、创建接口和前台任务优先选择逻辑 |
+| 最终命令行演示 | 负责集成前台命令任务和最终演示 workload，形成第 9 次实验最终版本 |
+
+#### ✅ 提交记录
+
+| 任务模块 | 提交编号 | 完成情况 |
+| :--- | :--- | :--- |
+| 系统调用总体集成 | 8629da8 | 在 `os.h` 中暴露 `uart_read`、`kprintf` 和 syscall 分发接口，为系统调用主链路提供头文件契约 |
+| 系统调用总体集成 | da4a350 | 合并系统调用分发路径阶段性实现，把 trap/syscall 改造纳入主线 |
+| 前后台任务模型 | 0a9fb16 | 在调度器中加入前台任务标志和 `task_create_with_flags()`，为输入权限控制提供任务属性 |
+| 前后台任务模型 | fbb44c5 | 合并前台调度器阶段性实现，形成前台任务参与调度的基础 |
+| 前后台任务模型 | 9d27811 | 集成前台任务运行时基础，为 `read` 权限判断打通当前任务查询路径 |
+| 最终命令行演示 | b832e7f | 合并交互式前台命令任务阶段性实现 |
+| 最终命令行演示 | febddff | 合并最终交互式用户任务分支，形成第 9 次实验最终提交 |
+
+### 👤 范嘉毅（xrbs）
+
+**✉️ 提交邮箱**：602718064@qq.com
+
+#### 📌 任务分工
+
+| 任务模块 | 任务描述 |
+| :--- | :--- |
+| 用户态入口与 U-mode 返回 | 负责系统调用号、用户态汇编 stub 和任务 U-mode 返回状态 |
+| trap 到 syscall 分发 | 负责在 trap 处理路径中识别 `ecall` 并调用系统调用分发函数 |
+| 基础系统调用实现 | 负责实现 `gethid/write` 以及前台 `read` 的内核分发逻辑 |
+
+#### ✅ 提交记录
+
+| 任务模块 | 提交编号 | 完成情况 |
+| :--- | :--- | :--- |
+| 用户态入口与 U-mode 返回 | bd8d8a6 | 增加系统调用号和用户态 `usys.S` stub，使用户代码能够通过 `ecall` 进入内核 |
+| 用户态入口与 U-mode 返回 | ba8ec86 | 在任务上下文中保存 `mstatus`，并让任务能够通过 `mret` 返回 U-mode |
+| trap 到 syscall 分发 | fcf0f0d | 在 trap 处理中把 `ecall` 接入系统调用路径，并推进返回 PC |
+| 基础系统调用实现 | 44f6fdf | 实现 `gethid` 和 `write` 的内核分发与返回值写回 |
+| 基础系统调用实现 | c596116 | 增加 `read` 系统调用分发，并接入前台任务权限判断 |
+
+### 👤 杨沁雨（realyangqinyu）
+
+**✉️ 提交邮箱**：yangqinyu171@outlook.com
+
+#### 📌 任务分工
+
+| 任务模块 | 任务描述 |
+| :--- | :--- |
+| 用户态输出库 | 负责实现用户态 `printf`，使用户输出统一经过 `write` 系统调用 |
+| 用户态输入库 | 负责实现基于 `read` 的阻塞式输入辅助逻辑和最小 `scanf` |
+| 用户态 I/O 集成 | 负责整理用户态 I/O 辅助函数并与系统调用 wrapper 对接 |
+
+#### ✅ 提交记录
+
+| 任务模块 | 提交编号 | 完成情况 |
+| :--- | :--- | :--- |
+| 用户态输出库 | 6d5d752 | 添加用户态 `printf` wrapper，使格式化输出通过 `write` 系统调用进入内核 |
+| 用户态输入库 | 7c63147 | 添加 `read` wrapper 和阻塞式输入辅助函数，为 `scanf` 提供字符读取基础 |
+| 用户态输入库 | f0fd469 | 实现最小 `scanf`，支持 `%s/%d/%c`、字段宽度、`%%` 和普通字符匹配 |
+| 用户态 I/O 集成 | b2dd513 | 同步用户态 I/O 分支与最新运行时基础，保证库函数可以接入主线 |
+
+### 👤 吕书武（Kreap-0）
+
+**✉️ 提交邮箱**：1493025761@qq.com
+
+#### 📌 任务分工
+
+| 任务模块 | 任务描述 |
+| :--- | :--- |
+| 内核输出接口整理 | 负责把内核输出统一到 `kprintf`，避免用户态 `printf` 与内核输出接口混淆 |
+| UART 输入缓冲 | 负责实现带锁的 UART 接收缓冲，为 `read` 系统调用提供数据来源 |
+| 输入路径并发保护 | 负责用独立锁保护 UART ISR 写入和系统调用读取，避免多核输入竞争 |
+
+#### ✅ 提交记录
+
+| 任务模块 | 提交编号 | 完成情况 |
+| :--- | :--- | :--- |
+| 内核输出接口整理 | 066618a | 将内核 `printf` 入口改名为 `kprintf`，并导出共享 `vsnprintf` 格式化函数 |
+| 内核输出接口整理 | d18d5c9 | 将堆初始化诊断输出切换到 `kprintf`，保持内核输出接口一致 |
+| 输入路径并发保护 | 8e59706 | 为 UART 接收缓冲加入独立自旋锁，保护中断写入和系统调用读取 |
+| UART 输入缓冲 | b7e3401 | 添加面向系统调用消费者的 `uart_read()`，把 UART 输入从中断路径转入全局缓冲 |
+| 运行时整理 | cd3da26 | 将 tick 输出切换到 `kprintf`，并整理定时器辅助函数注释，减少内核/用户输出混用风险 |
+
+### 👤 冉泽宇（wugengzhongshengqi）
+
+**✉️ 提交邮箱**：3338929584@qq.com
+
+#### 📌 任务分工
+
+| 任务模块 | 任务描述 |
+| :--- | :--- |
+| 构建系统接线 | 负责把系统调用、用户态库和用户态汇编 stub 编入最终镜像 |
+| 后台任务演示 | 负责把后台 worker 改为通过系统调用获取 hart id，并验证后台 `read` 被拒绝 |
+| 前台命令任务 | 负责实现前台命令任务，通过 `scanf` 读取并回显命令 |
+
+#### ✅ 提交记录
+
+| 任务模块 | 提交编号 | 完成情况 |
+| :--- | :--- | :--- |
+| 构建系统接线 | c350c45 | 更新构建系统，将 `syscall.c`、`userlib.c` 和 `usys.S` 编入最终内核镜像 |
+| 后台任务演示 | 4ea9975 | 将后台 worker 改为通过 `gethid` 报告 hart，并使用 `read` 验证后台读取被拒绝 |
+| 前台命令任务 | 4df9891 | 添加前台 `task_cmd`，使用 `scanf` 循环读取命令并通过 `printf` 回显 |
