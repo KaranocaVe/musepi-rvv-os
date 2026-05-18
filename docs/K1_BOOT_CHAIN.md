@@ -156,3 +156,165 @@ chosen 节点下观察到的 initrd：
 0x006fffff` 的保留区，也低于 `0x2ff40000` 附近的显示保留区；更重要的是，它与
 U-Boot 当前实际使用的 `kernel_addr_r` 对齐，`bootelf` 可以原地解析并落段。
 
+### 3.4 UART / Console
+
+控制台观察：
+
+- `stdout-path = serial0:115200n8`
+- Linux cmdline contains `console=ttyS0,115200n8`
+- active runtime console: `ttyS0`
+
+相关 UART 节点：
+
+1. `serial@d4017000`
+   - compatible: `spacemit,pxa-uart`
+   - status: `okay`
+   - base: `0xd4017000`
+   - size: `0x10000`
+   - IRQ: `42`
+   - `reg-shift = 2`
+   - `reg-io-width = 4`
+
+2. `uart@d4017100`
+   - compatible: `spacemit,pxa-uart`
+   - status: `okay`
+   - base: `0xd4017100`
+   - size: `0x10000`
+   - IRQ: `44`
+
+3. `uart@f0612000`
+   - compatible: `spacemit,pxa-uart`
+   - status: `disabled`
+   - base: `0xf0612000`
+   - size: `0x10000`
+   - IRQ: `43`
+
+4. `r_uart0@c0881000`
+   - compatible: `spacemit,rcpu-pxa-uart0`
+   - status: `okay`
+   - base: `0xc0881000`
+   - size: `0x10000`
+   - `reg-shift = 2`
+   - `reg-io-width = 4`
+
+当前 `task` 真正使用的串口参数：
+
+- `UART0 = 0xd4017000`
+- `UART0_IRQ = 42`
+- `UART_REG_SHIFT = 2`
+- `UART_REG_IO_WIDTH = 4`
+
+### 3.5 中断与时钟
+
+PLIC:
+
+- node: `interrupt-controller@e0000000`
+- compatible: `riscv,plic`
+- base: `0xe0000000`
+- size: `0x04000000`
+- `riscv,ndev = 159`
+- Linux dmesg: `mapped 159 interrupts with 8 handlers for 16 contexts`
+
+CLINT:
+
+- node: `clint@e4000000`
+- compatible: `riscv,clint`
+- base: `0xe4000000`
+- size: `0x00010000`
+
+Timebase:
+
+- `/proc/device-tree/cpus/timebase-frequency = 24000000`
+
+运行时定时器观察：
+
+- Linux dmesg: `riscv-timer: Timer interrupt in S-mode is available via sstc extension`
+
+当前 `task` 使用的中断与时钟参数：
+
+- `PLIC_BASE = 0xe0000000`
+- `CLINT_BASE = 0xe4000000`
+- `CLINT_TIMEBASE_FREQ = 24000000`
+
+这些都与当前 `platform.h` 一致，不需要再单独修正；但也再次说明当前正常运行环
+境是 SBI/S-mode，不应回退到 machine-timer / machine-CSR 假设。
+
+## 4. 构建入口
+
+统一使用：
+
+```sh
+make PLATFORM=k1 TOOLCHAIN=llvm package-k1-task-sd
+```
+
+如需单独重建 bootloader：
+
+```sh
+make PLATFORM=k1 TOOLCHAIN=llvm uboot-k1
+```
+
+别名：
+
+```sh
+make PLATFORM=k1 TOOLCHAIN=llvm package-k1-sd-image
+```
+
+入口定义在：
+
+- `Makefile`
+- `scripts/build_k1_task_sd_image.py`
+- `boot/env_k1-x-task-sd.txt`
+- `third_party/u-boot-k1/`
+
+## 5. 产物
+
+默认输出目录：
+
+- `out/k1/task-sd-image/task-k1-sd.img`
+- `out/k1/task-sd-image/task-k1-bootfs.ext4`
+- `out/k1/task-sd-image/task-k1-rootfs.ext4`
+- `out/k1/task-sd-image/task-k1-u-boot-env.bin`
+- `out/k1/task-sd-image/task-k1-sd-manifest.json`
+
+其中：
+
+- `task-k1-sd.img` 是最终可直接写卡的 raw 镜像
+- `task-k1-u-boot-env.bin` 是任务专用 env 分区内容
+- `bootfs-tree/` 与 `rootfs-tree/` 是 ext4 重建前的目录树
+
+## 6. 镜像内容
+
+当前默认镜像大小：`512 MiB`
+
+布局如下：
+
+- `0x00000000`：`bootinfo_sd.bin` 与 protective MBR 共存
+- `0x00020000`：`FSBL.bin`
+- `0x00060000`：任务专用 `u-boot-env.bin`
+- `0x00070000`：`fw_dynamic.itb`
+- `0x000d0000`：`u-boot.itb`
+- `0x00400000`：`bootfs` ext4，label=`boot`
+- `0x10400000`：`rootfs` ext4，label=`root`
+
+其中：
+
+- `bootfs` 内含 `env_k1-x.txt`
+- `bootfs` 内含 `musepi/os.elf` 与 `musepi/os.bin`
+- `bootfs` 内含 `spacemit/musepi/k1-x_MUSE-Pi-Pro.dtb`
+- `rootfs` 当前只是保留 GPT 与 label 的占位分区，不参与 MusePiOS 启动
+
+## 7. 专用 env 的行为
+
+专用环境文件为：
+
+- `boot/env_k1-x-task-sd.txt`
+
+它会把以下默认入口全部切到 MusePiOS：
+
+- `autoboot=run musepi_boot`
+- `mmc_boot=run musepi_boot`
+- `bootcmd=run musepi_boot`
+
+这张镜像不是“先起 Linux，再手动切到内核”，而是上电后直接沿 U-Boot 默认路
+径进入 `musepi_boot`。
+
