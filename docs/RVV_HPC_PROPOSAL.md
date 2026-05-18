@@ -209,3 +209,219 @@ struct scheduler_stats {
 - baseline 和 vector-aware 两种策略在相同 workload 下有可比较数据。
 - vector-aware 策略应能减少向量上下文切换次数，或至少展示其调度行为差异。
 
+## 6. 模块三：HPC 运行时 API
+
+### 6.1 目标
+
+在用户态提供一个轻量 HPC runtime，让用户程序能够表达并行计算任务，而不是
+手动创建一堆固定 demo task。
+
+### 6.2 用户态 API
+
+建议提供：
+
+```c
+uint64_t getcycle(void);
+int hpc_parallel_for(int begin, int end, int grain,
+                     void (*kernel)(int begin, int end, void *arg),
+                     void *arg);
+int hpc_barrier(void);
+int hpc_reduce_sum_i32(int value, int *result);
+int hpc_set_policy(int policy);
+int hpc_get_stats(struct hpc_stats *stats);
+```
+
+其中：
+
+- `getcycle()` 用于性能计时。
+- `hpc_parallel_for()` 用于把循环区间切分成多个工作任务。
+- `hpc_barrier()` 等待所有 worker 完成。
+- `hpc_reduce_sum_i32()` 用于 dot product 等归约任务。
+- `hpc_set_policy()` 用于切换 baseline / vector-aware 调度策略。
+- `hpc_get_stats()` 读取统计信息。
+
+### 6.3 内核支持
+
+需要新增或扩展系统调用：
+
+```c
+#define SYS_getcycle      4
+#define SYS_task_create   5
+#define SYS_task_wait     6
+#define SYS_hpc_policy    7
+#define SYS_hpc_stats     8
+```
+
+也可以先不暴露完整任务创建系统调用，而是在内核中实现固定 worker pool，
+用户态 `hpc_parallel_for()` 通过系统调用提交任务描述。
+
+### 6.4 Worker Pool
+
+建议实现固定大小 worker pool：
+
+- 系统启动时创建 `N = ACTIVE_HARTS` 个 HPC worker。
+- `hpc_parallel_for()` 提交任务区间。
+- worker 从共享队列领取 chunk。
+- 所有 chunk 完成后唤醒提交者。
+
+这样比每次 benchmark 动态创建/销毁任务更稳定，也更像 HPC runtime。
+
+### 6.5 验收标准
+
+- 用户态可以调用 `hpc_parallel_for()` 完成并行循环。
+- 多 hart 都能参与 worker 执行。
+- 能正确完成带归约的 kernel，例如 dot product。
+- 能通过 `hpc_get_stats()` 输出 runtime 和调度统计。
+
+## 7. 模块四：RVV 计算 kernel
+
+### 7.1 目标
+
+实现一组具有代表性的 HPC micro-kernel，每个 kernel 至少包含 scalar 与 RVV
+两个版本，关键 kernel 再提供 parallel RVV 版本。
+
+### 7.2 Kernel 列表
+
+建议实现：
+
+1. vecadd
+
+   ```c
+   C[i] = A[i] + B[i]
+   ```
+
+   主要验证连续访存和基本向量 load/store。
+
+2. dot product
+
+   ```c
+   sum += A[i] * B[i]
+   ```
+
+   主要验证向量归约和多 hart reduction。
+
+3. saxpy
+
+   ```c
+   Y[i] = alpha * X[i] + Y[i]
+   ```
+
+   主要验证乘加类计算。
+
+4. 1D stencil
+
+   ```c
+   B[i] = A[i - 1] + A[i] + A[i + 1]
+   ```
+
+   主要验证内存访问模式和边界处理。
+
+5. matrix-vector
+
+   ```c
+   Y[i] = sum_j A[i][j] * X[j]
+   ```
+
+   主要验证更接近实际 HPC 的循环嵌套与数据复用。
+
+可选增强：
+
+- 小规模 GEMM micro-kernel。
+- blocked matrix-vector 或 blocked GEMM。
+
+### 7.3 实现方式
+
+可选两种路线：
+
+1. RVV inline assembly
+   - 控制力强。
+   - 便于说明 `vsetvli`、`vle32.v`、`vse32.v`、`vadd.vv` 等指令。
+
+2. RVV intrinsic
+   - 可读性更好。
+   - 依赖工具链头文件和支持情况。
+
+课程实验中建议优先采用 inline assembly，避免 intrinsic 兼容性成为主要风险。
+
+### 7.4 验收标准
+
+- 每个 kernel 输出正确性校验结果。
+- 至少三个 kernel 输出 scalar vs RVV 性能对比。
+- 至少一个 kernel 输出 scalar vs RVV vs parallel RVV 对比。
+
+## 8. 模块五：性能剖析与对比
+
+### 8.1 目标
+
+让实验结果从“能运行”提升为“能分析”。HPC 方向必须有定量结果。
+
+### 8.2 计时接口
+
+新增 `rdcycle` 读取接口：
+
+```c
+static inline uint64_t rdcycle(void);
+```
+
+如果用户态无法直接读取 cycle，可通过系统调用：
+
+```c
+uint64_t getcycle(void);
+```
+
+需要注意 RV32 读取 64 位 cycle 时应采用 hi-lo-hi 方式避免撕裂。
+
+### 8.3 指标
+
+至少输出：
+
+- kernel 名称
+- 数据规模 `n`
+- scalar cycles
+- RVV cycles
+- parallel RVV cycles
+- RVV speedup
+- parallel speedup
+- context switches
+- vector saves
+- vector restores
+- scheduler overhead cycles
+- correctness result
+
+示例：
+
+```text
+kernel=dot n=4096
+scalar cycles=120000
+rvv cycles=31000
+parallel-rvv cycles=14000
+speedup_rvv=3.87
+speedup_parallel=8.57
+context_switches=42
+vector_saves=18
+vector_restores=18
+scheduler_cycles=2200
+result=ok
+```
+
+### 8.4 对比实验
+
+建议至少做三组：
+
+1. scalar baseline
+2. single-hart RVV
+3. multi-hart parallel RVV
+
+如果实现了 vector-aware 调度，再增加：
+
+4. baseline scheduling
+5. vector-aware scheduling
+
+### 8.5 验收标准
+
+- 输出结果可复现实验过程。
+- 所有 kernel 有正确性校验。
+- 至少一个 workload 展示 RVV 加速。
+- 至少一个 workload 展示多 hart 加速。
+- 至少一个 workload 展示调度策略对 vector context switch 开销的影响。
+
