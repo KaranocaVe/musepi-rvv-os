@@ -318,3 +318,70 @@ make PLATFORM=k1 TOOLCHAIN=llvm package-k1-sd-image
 这张镜像不是“先起 Linux，再手动切到内核”，而是上电后直接沿 U-Boot 默认路
 径进入 `musepi_boot`。
 
+## 8. 当前 bootfs / 启动链认知
+
+实板 Linux 中观察到的 `/boot/env_k1-x.txt` 很小，只包含：
+
+```text
+knl_name=vmlinuz-6.6.63
+ramdisk_name=initrd.img-6.6.63
+dtb_dir=spacemit/6.6.63
+```
+
+这说明两点：
+
+- 板上量产系统里的 `env_k1-x.txt` 更像参数文件，不是完整可见的 U-Boot 脚本
+- 真正要稳定切换默认启动流，不能只靠“改一个 Linux bootfs 文本文件”
+
+同时，实板 `/boot` 中观察到的 payload 包括：
+
+- `/boot/vmlinuz-6.6.63`
+- `/boot/initrd.img-6.6.63`
+- `/boot/spacemit/6.6.63/k1-x_MUSE-Pi-Pro.dtb`
+- `/boot/spacemit/6.6.63/` 下的其他 board DTB
+
+Rootfs 观察：
+
+- Linux root mount: `/dev/mmcblk0p6`
+
+也正因为如此，当前仓库已经收敛为“直接重建专用 SD 镜像 + 原始 env 分区”的方
+案，而不是继续保留 overlay 路径。
+
+## 9. 当前验证状态
+
+已完成的本地验证：
+
+- `make PLATFORM=k1 TOOLCHAIN=llvm` 通过
+- `make PLATFORM=qemu-virt-rv64 TOOLCHAIN=llvm run` 通过
+- `make PLATFORM=k1 TOOLCHAIN=llvm package-k1-task-sd` 通过
+- 生成的 `.img` 可被 macOS 识别为 GPT 磁盘镜像
+- 镜像内 `env` CRC 正确
+- 镜像内 `bootcmd` / `autoboot` / `mmc_boot` 均已切到 `run musepi_boot`
+- `bootfs` / `rootfs` ext4 superblock 正常
+- `bootinfo_sd.bin` 前缀与 protective MBR 已共存写入第 0 扇区
+
+## 10. 写卡方式
+
+生成镜像后，直接写入 SD 卡：
+
+```sh
+diskutil list
+diskutil unmountDisk /dev/diskN
+sudo dd if=out/k1/task-sd-image/task-k1-sd.img of=/dev/rdiskN bs=4m
+sync
+```
+
+## 11. 还缺什么
+
+当前还没在这台机器上完成的是：**真实 MusePiPro 板级首启**。
+
+Linux 侧探测仍然无法替代的只有少数几个问题：
+
+- 实际早期 U-Boot 里的 `bootcmd`
+- 早期 U-Boot 视角下的 `mmc` 编号
+- 该 U-Boot 构建里 `bootelf` 是否按预期可用
+- 早期 bootloader 当前使用的 staging address
+- chainload 到 `task` 时实际交给 payload 的仍是 S-mode 还是别的模式
+
+这些现在都不应该再通过维护第二份 note 来跟踪，而应该直接通过下一轮实板首启
+日志来确认。
