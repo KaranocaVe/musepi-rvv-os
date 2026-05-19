@@ -1,0 +1,47 @@
+# Dedicated MusePiOS SD boot environment for MusePiPro K1.
+#
+# This file is the single source of truth for the task-specific U-Boot boot
+# semantics. The vendored K1 U-Boot tree consumes it as the compiled default
+# environment, and the SD image builder derives the raw env partition from the
+# same contents.
+
+stdin=serial
+stdout=serial
+stderr=serial
+console=ttyS0,115200
+bootdelay=0
+baudrate=115200
+loglevel=8
+autostart=yes
+kernel_addr_r=0x11000000
+elf_image_addr_r=0x12000000
+dtb_addr=0x31000000
+boot_device=mmc
+bootfs_devname=mmc
+boot_devnum=0
+bootfs_part=5
+product_name=k1-x_MUSE-Pi-Pro
+dtb_dir=spacemit/musepi
+commonargs=setenv bootargs earlycon=sbi earlyprintk console=tty1 console=${console} loglevel=${loglevel}
+
+musepi_bootfs_iface=mmc
+musepi_bootfs_devnum=0
+musepi_bootfs_part=5
+musepi_elf_path=musepi/os.elf
+musepi_bin_path=musepi/os.bin
+musepi_dtb_path=spacemit/musepi/k1-x_MUSE-Pi-Pro.dtb
+
+md_words=8
+musepi_show_kernel=setenv musepi_kernel_size ${filesize}; echo "MusePiOS image @ ${elf_image_addr_r} size=${musepi_kernel_size}"; md.l ${elf_image_addr_r} ${md_words}
+musepi_show_dtb=echo "MusePiOS dtb @ ${dtb_addr} size=${filesize}"; fdt addr ${dtb_addr}; fdt header; md.l ${dtb_addr} 4
+musepi_load_elf=echo "Loading MusePiOS ELF..."; ext4load ${musepi_bootfs_iface} ${musepi_bootfs_devnum}:${musepi_bootfs_part} ${elf_image_addr_r} ${musepi_elf_path}
+musepi_load_bin=echo "Loading MusePiOS BIN..."; ext4load ${musepi_bootfs_iface} ${musepi_bootfs_devnum}:${musepi_bootfs_part} ${kernel_addr_r} ${musepi_bin_path}
+musepi_load_dtb=echo "Loading MusePiOS DTB..."; ext4load ${musepi_bootfs_iface} ${musepi_bootfs_devnum}:${musepi_bootfs_part} ${dtb_addr} ${musepi_dtb_path}
+musepi_boot=echo "Boot MusePiOS BIN from SD"; run commonargs; run musepi_load_bin; run musepi_show_kernel; run musepi_load_dtb; run musepi_show_dtb; bootmusepi ${kernel_addr_r} ${musepi_kernel_size} ${dtb_addr}
+musepi_bootelf=echo "Boot MusePiOS ELF from SD"; run commonargs; run musepi_load_elf; run musepi_show_kernel; echo ">>> calling bootelf"; bootelf -p ${elf_image_addr_r}
+
+autoboot=run musepi_bootelf
+mmc_boot=run musepi_bootelf
+bootcmd=run musepi_bootelf
+bootmenu_0=Boot MusePiOS (ELF)=run musepi_bootelf
+bootmenu_1=Boot MusePiOS (BIN debug)=run musepi_boot

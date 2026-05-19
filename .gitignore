@@ -20,8 +20,8 @@ __pycache__/
 # Logs
 *.log
 
-# Generated env files
-env_*.txt
+# Generated env files (Makefile copies boot/env_k1-x-task-sd.txt into out/ at build time)
+out/**/env_*.txt
 
 # QEMU disk images (if any in out/)
 *.img

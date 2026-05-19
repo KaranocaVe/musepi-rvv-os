@@ -262,7 +262,7 @@ make PLATFORM=k1 TOOLCHAIN=llvm package-k1-sd-image
 入口定义在：
 
 - `Makefile`
-- `scripts/build_k1_task_sd_image.py`
+- `tools/build_k1_task_sd_image.py`
 - `boot/env_k1-x-task-sd.txt`
 - `third_party/u-boot-k1/`
 

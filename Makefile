@@ -328,7 +328,7 @@ package-k1-task-sd: all
 	fi
 	@$(MAKE) PLATFORM="$(PLATFORM)" TOOLCHAIN="$(TOOLCHAIN)" opensbi-k1
 	@$(MAKE) PLATFORM="$(PLATFORM)" TOOLCHAIN="$(TOOLCHAIN)" uboot-k1
-	@python3 ./scripts/build_k1_task_sd_image.py \
+	@python3 ./tools/build_k1_task_sd_image.py \
 		--out-dir "$(K1_SD_IMAGE_OUT)" \
 		--elf "$(ELF)" \
 		--bin "$(BIN)" \
