@@ -42,8 +42,25 @@ secondary_harts_relocation_error:
 	.ascii "Relocation of secondary harts has failed, error %d\n"
 
 .section .text
+.macro k1_early_uart_putc ch
+	li	t3, 0xd4017000
+1:
+	lw	t4, 20(t3)
+	andi	t4, t4, 0x20
+	beqz	t4, 1b
+	li	t4, \ch
+	sw	t4, 0(t3)
+.endm
+
 .globl _start
 _start:
+#ifdef CONFIG_TARGET_SPACEMIT_K1X
+#ifdef CONFIG_SPL_BUILD
+	k1_early_uart_putc 'A'
+#else
+	k1_early_uart_putc 'a'
+#endif
+#endif
 #if CONFIG_IS_ENABLED(RISCV_MMODE)
 #ifdef CONFIG_RISCV_ISA_DOUBLE_FLOAT
 	csrr	a0, CSR_MSTATUS
@@ -60,6 +77,13 @@ _start:
 	 */
 	mv	tp, a0
 	mv	s1, a1
+#ifdef CONFIG_TARGET_SPACEMIT_K1X
+#ifdef CONFIG_SPL_BUILD
+	k1_early_uart_putc 'B'
+#else
+	k1_early_uart_putc 'b'
+#endif
+#endif
 
 	/*
 	 * Set the global data pointer to a known value in case we get a very
@@ -74,6 +98,13 @@ _start:
 	 */
 	la	t0, trap_entry
 	csrw	MODE_PREFIX(tvec), t0
+#ifdef CONFIG_TARGET_SPACEMIT_K1X
+#ifdef CONFIG_SPL_BUILD
+	k1_early_uart_putc 'C'
+#else
+	k1_early_uart_putc 'c'
+#endif
+#endif
 
 	/*
 	 * Mask all interrupts. Interrupts are disabled globally (in m/sstatus)
@@ -120,6 +151,13 @@ call_board_init_f:
 call_board_init_f_0:
 	mv	a0, sp
 	jal	board_init_f_alloc_reserve
+#ifdef CONFIG_TARGET_SPACEMIT_K1X
+#ifdef CONFIG_SPL_BUILD
+	k1_early_uart_putc 'D'
+#else
+	k1_early_uart_putc 'd'
+#endif
+#endif
 
 	/*
 	 * Save global data pointer for later. We don't set it here because it
@@ -165,6 +203,13 @@ call_harts_early_init:
 	
 	mv      a0, s0
 	jal	board_init_f_init_reserve
+#ifdef CONFIG_TARGET_SPACEMIT_K1X
+#ifdef CONFIG_SPL_BUILD
+	k1_early_uart_putc 'E'
+#else
+	k1_early_uart_putc 'e'
+#endif
+#endif
 
 	SREG	s1, GD_FIRMWARE_FDT_ADDR(gp)
 	/* save the boot hart id to global_data */
@@ -214,6 +259,13 @@ wait_for_gd_init:
 
 #ifdef CONFIG_DEBUG_UART
 	jal	debug_uart_init
+#endif
+#ifdef CONFIG_TARGET_SPACEMIT_K1X
+#ifdef CONFIG_SPL_BUILD
+	k1_early_uart_putc 'F'
+#else
+	k1_early_uart_putc 'f'
+#endif
 #endif
 
 	mv	a0, zero		/* a0 <-- boot_flags = 0 */

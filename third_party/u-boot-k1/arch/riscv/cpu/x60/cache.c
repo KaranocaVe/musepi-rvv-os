@@ -9,6 +9,7 @@
 #include <asm/cache.h>
 #include <cache.h>
 #include <asm/csr.h>
+#include <asm/u-boot-riscv.h>
 
 void icache_enable(void)
 {
@@ -184,6 +185,14 @@ void invalidate_dcache_range(unsigned long start, unsigned long end)
 
 void flush_dcache_range(unsigned long start, unsigned long end)
 {
+	riscv_debug_uart_puts("[fdr] s=");
+	riscv_debug_uart_puthex(start);
+	riscv_debug_uart_puts(" e=");
+	riscv_debug_uart_puthex(end);
+	riscv_debug_uart_puts(" ra=");
+	riscv_debug_uart_puthex((unsigned long)__builtin_return_address(0));
+	riscv_debug_uart_putc('\n');
+
 	if (!check_cache_range(start, end))
 		return;
 

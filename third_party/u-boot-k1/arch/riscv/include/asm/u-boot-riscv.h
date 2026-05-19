@@ -13,6 +13,14 @@
 
 /* cpu/.../cpu.c */
 int cleanup_before_linux(void);
+unsigned long riscv_boot_image(ulong addr, ulong size, void *fdt);
+void __noreturn riscv_cleanup_and_jump(ulong addr, ulong hart, void *fdt);
+void __noreturn riscv_jump_to_image(ulong addr, ulong hart, void *fdt);
+void riscv_debug_dump_words(const char *label, ulong addr, int words);
+void riscv_debug_uart_putc(char ch);
+void riscv_debug_uart_puts(const char *s);
+void riscv_debug_uart_puthex(ulong value);
+void riscv_debug_print_handoff_state(const char *stage, ulong addr, void *fdt);
 
 /* board/.../... */
 int board_init(void);
