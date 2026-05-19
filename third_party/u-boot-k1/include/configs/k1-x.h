@@ -106,10 +106,11 @@
 #define TLV_CODE_EEPROM_I2C_INDEX	0x81
 #define TLV_CODE_EEPROM_PIN_GROUP	0x82
 
-// #define RAMDISK_LOAD_ADDR		(CONFIG_FASTBOOT_BUF_ADDR + CONFIG_FASTBOOT_BUF_SIZE)
-// #define DTB_LOAD_ADDR		(CONFIG_FASTBOOT_BUF_ADDR + CONFIG_FASTBOOT_BUF_SIZE * 2)
-#define RAMDISK_LOAD_ADDR		0x21000000
-#define DTB_LOAD_ADDR			0x31000000
+#define K1_STAGE_LOAD_ADDR		0x11000000
+#define K1_STAGE_LOAD_SIZE		0x10000000
+#define RAMDISK_LOAD_ADDR		(K1_STAGE_LOAD_ADDR + K1_STAGE_LOAD_SIZE)
+#define DTB_LOAD_ADDR			(K1_STAGE_LOAD_ADDR + (K1_STAGE_LOAD_SIZE * 2))
+#define UBOOT_SPL_FDT_LOAD_ADDR		DTB_LOAD_ADDR
 
 // for those has NOT been through test procedure(ATE)
 #define SVT_DRO_DEFAULT_VALUE	(120)
@@ -197,15 +198,15 @@ enum private_part_offset {
 
 /*if env not use for spl, please define to board/spacemit/k1-x/k1-x.env */
 #define CONFIG_EXTRA_ENV_SETTINGS \
-	"stdout_flash=serial,vidconsole\0" \
+	"stdout_flash=serial\0" \
 	"kernel_comp_addr_r=" __stringify(CONFIG_SYS_LOAD_ADDR) "\0" \
-	"kernel_comp_size=" __stringify(CONFIG_FASTBOOT_BUF_SIZE) "\0" \
-	"kernel_addr_r=" __stringify(CONFIG_FASTBOOT_BUF_ADDR) "\0" \
+	"kernel_comp_size=" __stringify(K1_STAGE_LOAD_SIZE) "\0" \
+	"kernel_addr_r=" __stringify(K1_STAGE_LOAD_ADDR) "\0" \
 	"ramdisk_addr=" __stringify(RAMDISK_LOAD_ADDR) "\0" \
 	"dtb_addr=" __stringify(DTB_LOAD_ADDR) "\0" \
 	"scriptaddr=0x2c100000\0" \
 	"pxefile_addr_r=0x0c200000\0" \
-	"splashimage=" __stringify(CONFIG_FASTBOOT_BUF_ADDR) "\0" \
+	"splashimage=" __stringify(K1_STAGE_LOAD_ADDR) "\0" \
 	"splashpos=m,m\0" \
 	"splashfile=bianbu.bmp\0" \
 	"led0_gpio=" __stringify(STATUS_LED_GPIO0) "\0" \
