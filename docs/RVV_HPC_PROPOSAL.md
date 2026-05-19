@@ -425,3 +425,112 @@ result=ok
 - 至少一个 workload 展示多 hart 加速。
 - 至少一个 workload 展示调度策略对 vector context switch 开销的影响。
 
+## 9. 建议实现顺序
+
+### 阶段一：工具链与单任务 RVV bring-up
+
+- 修改 `Makefile` 支持 RVV 构建。
+- 写一个最小 RVV 指令测试。
+- 在 QEMU 中确认不会触发 illegal instruction。
+- 输出 `rvv smoke test: ok`。
+
+### 阶段二：RVV kernel 单任务基准
+
+- 实现 scalar 和 RVV 版 vecadd/dot/saxpy。
+- 增加 `getcycle()`。
+- 输出基本性能数据。
+
+### 阶段三：向量上下文保存与恢复
+
+- 扩展 task vector context。
+- 在任务切换路径保存/恢复 RVV 状态。
+- 做两个 RVV 任务抢占正确性测试。
+
+### 阶段四：HPC runtime
+
+- 实现 worker pool。
+- 实现 `hpc_parallel_for()`。
+- 实现 barrier/reduction。
+- 跑 parallel dot 或 parallel vecadd。
+
+### 阶段五：向量感知调度与统计
+
+- 增加 vector task flag。
+- 增加 context switch 和 vector switch 统计。
+- 实现 baseline/vector-aware 策略切换。
+- 完成最终 benchmark 表格。
+
+## 10. 风险与边界
+
+### 10.1 QEMU RVV 支持
+
+当前 `task` 主线使用 `qemu-system-riscv64 -machine virt`。需要确认本地 QEMU
+CPU 配置能运行 RVV。若默认 `virt` CPU 不支持 RVV，需要尝试：
+
+```sh
+qemu-system-riscv64 -machine virt -cpu max,v=true,vlen=128,elen=64 ...
+```
+
+如果 32 位 RVV 支持受限，可考虑两种回退：
+
+- 保持内核 RV32，只做 RVV 汇编编译和 Spike/其他模拟器验证。
+- 继续沿用当前主线的 RV64 开发路径，使用 `qemu-system-riscv64`。
+
+### 10.2 VLEN 不确定
+
+不同模拟器配置下 VLEN 可能不同。实验中可先固定 VLEN，后续再通过 `vsetvli`
+动态适配每次处理元素数量。
+
+### 10.3 向量上下文体积
+
+RVV 上下文很大，eager save/restore 成本高。这个成本本身就是本题的研究点，
+但实现时要避免把每次调度都做成不可控的大开销。可先 eager，后 lazy。
+
+### 10.4 用户地址空间
+
+当前 firstos 没有页表隔离和完整用户地址空间。系统调用直接访问用户缓冲区，
+这是课程内核的既有简化。本实验先沿用该模型，不把虚拟内存作为目标。
+
+### 10.5 完整 OpenMP 不作为目标
+
+本实验实现的是轻量 HPC runtime，不追求完整 OpenMP 语义。重点是：
+
+- 多 hart 工作分发
+- barrier
+- reduction
+- RVV kernel
+- 性能统计
+
+## 11. 最终验收建议
+
+最终报告和演示可以按以下结构组织：
+
+1. RVV bring-up
+   - 展示构建参数、QEMU CPU 配置、最小 RVV 测试输出。
+
+2. 向量上下文正确性
+   - 展示两个 RVV 任务在抢占下结果仍正确。
+   - 对比关闭保存/恢复时的错误现象。
+
+3. HPC runtime
+   - 展示 `hpc_parallel_for()` 跑 dot 或 vecadd。
+   - 展示多个 hart 参与执行。
+
+4. Kernel 性能对比
+   - 表格展示 scalar / RVV / parallel RVV。
+
+5. 调度策略对比
+   - 展示 baseline 与 vector-aware 的 vector switch 次数和总 cycles。
+
+## 12. 预期成果
+
+完成后，`task` 将从“教学 OS + 系统调用”扩展为：
+
+- 支持 RVV 的 firstos。
+- 能正确保存/恢复向量任务上下文。
+- 能运行用户态 RVV kernel。
+- 能通过轻量 HPC runtime 组织多 hart 并行计算。
+- 能输出性能指标并分析调度开销。
+
+这个选题相比普通 `exec/exit` 更贴近 HPC 背景，也更能体现系统软件综合实验的
+深度：它不是单点功能，而是 ISA、OS、runtime、benchmark 和性能分析的组合。
