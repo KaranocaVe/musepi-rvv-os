@@ -34,10 +34,6 @@ static int do_bootmusepi(struct cmd_tbl *cmdtp, int flag, int argc,
 
 	printf("## Starting MusePiOS: entry=0x%08lx size=0x%08lx hart=%lu fdt=0x%08lx\n",
 	       addr, size, gd->arch.boot_hart, fdt_addr);
-	riscv_debug_print_handoff_state("bootmusepi", addr, (void *)fdt_addr);
-	riscv_debug_uart_puts("[task:bootmusepi:size]=");
-	riscv_debug_uart_puthex(size);
-	riscv_debug_uart_putc('\n');
 	ret = riscv_boot_image(addr, size, (void *)fdt_addr);
 
 	printf("## MusePiOS returned unexpectedly, rc=0x%08lx\n", ret);

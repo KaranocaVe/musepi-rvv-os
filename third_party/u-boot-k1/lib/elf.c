@@ -10,9 +10,6 @@
 #include <env.h>
 #include <net.h>
 #include <vxworks.h>
-#if defined(CONFIG_RISCV)
-#include <asm/u-boot-riscv.h>
-#endif
 #ifdef CONFIG_X86
 #include <vesa.h>
 #include <asm/e820.h>
@@ -35,16 +32,6 @@ unsigned long load_elf64_image_phdr(unsigned long addr)
 	ehdr = (Elf64_Ehdr *)addr;
 	phdr = (Elf64_Phdr *)(addr + (ulong)ehdr->e_phoff);
 
-#if defined(CONFIG_RISCV)
-	riscv_debug_uart_puts("[elf64] addr=");
-	riscv_debug_uart_puthex(addr);
-	riscv_debug_uart_puts(" entry=");
-	riscv_debug_uart_puthex((ulong)ehdr->e_entry);
-	riscv_debug_uart_puts(" phnum=");
-	riscv_debug_uart_puthex((ulong)ehdr->e_phnum);
-	riscv_debug_uart_putc('\n');
-#endif
-
 	/* Load each program header */
 	for (i = 0; i < ehdr->e_phnum; ++i) {
 		void *dst = (void *)(ulong)phdr->p_paddr;
@@ -52,17 +39,6 @@ unsigned long load_elf64_image_phdr(unsigned long addr)
 
 		debug("Loading phdr %i to 0x%p (%lu bytes)\n",
 		      i, dst, (ulong)phdr->p_filesz);
-#if defined(CONFIG_RISCV)
-		riscv_debug_uart_puts("[elf64] phdr type=");
-		riscv_debug_uart_puthex((ulong)phdr->p_type);
-		riscv_debug_uart_puts(" dst=");
-		riscv_debug_uart_puthex((ulong)dst);
-		riscv_debug_uart_puts(" filesz=");
-		riscv_debug_uart_puthex((ulong)phdr->p_filesz);
-		riscv_debug_uart_puts(" memsz=");
-		riscv_debug_uart_puthex((ulong)phdr->p_memsz);
-		riscv_debug_uart_putc('\n');
-#endif
 		if (phdr->p_type != PT_LOAD) {
 			++phdr;
 			continue;

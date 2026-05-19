@@ -35,44 +35,8 @@ static unsigned long do_bootelf_exec(ulong (*entry)(int, char * const[]),
 	unsigned long ret;
 
 #if defined(CONFIG_RISCV)
-	riscv_debug_uart_puts("[bootelf] entry=");
-	riscv_debug_uart_puthex((unsigned long)entry);
-	riscv_debug_uart_puts(" argc=");
-	riscv_debug_uart_puthex((unsigned long)argc);
-	riscv_debug_uart_putc('\n');
 	{
-		unsigned long satp_val, sstatus_val, sie_val, stvec_val;
-		unsigned int first_words[4];
 		volatile unsigned int *uart;
-
-		asm volatile ("csrr %0, satp" : "=r"(satp_val));
-		asm volatile ("csrr %0, sstatus" : "=r"(sstatus_val));
-		asm volatile ("csrr %0, sie" : "=r"(sie_val));
-		asm volatile ("csrr %0, stvec" : "=r"(stvec_val));
-
-		first_words[0] = ((volatile unsigned int *)entry)[0];
-		first_words[1] = ((volatile unsigned int *)entry)[1];
-		first_words[2] = ((volatile unsigned int *)entry)[2];
-		first_words[3] = ((volatile unsigned int *)entry)[3];
-
-		riscv_debug_uart_puts("[bootelf] satp=");
-		riscv_debug_uart_puthex(satp_val);
-		riscv_debug_uart_puts(" sstatus=");
-		riscv_debug_uart_puthex(sstatus_val);
-		riscv_debug_uart_puts(" sie=");
-		riscv_debug_uart_puthex(sie_val);
-		riscv_debug_uart_puts(" stvec=");
-		riscv_debug_uart_puthex(stvec_val);
-		riscv_debug_uart_putc('\n');
-		riscv_debug_uart_puts("[bootelf] entry[0..3]=");
-		riscv_debug_uart_puthex(first_words[0]);
-		riscv_debug_uart_putc(' ');
-		riscv_debug_uart_puthex(first_words[1]);
-		riscv_debug_uart_putc(' ');
-		riscv_debug_uart_puthex(first_words[2]);
-		riscv_debug_uart_putc(' ');
-		riscv_debug_uart_puthex(first_words[3]);
-		riscv_debug_uart_putc('\n');
 
 		/* Disable S-mode interrupts before handing off. */
 		asm volatile ("csrci sstatus, 0x2" ::: "memory");
@@ -86,7 +50,6 @@ static unsigned long do_bootelf_exec(ulong (*entry)(int, char * const[]),
 		uart = (volatile unsigned int *)0xd4017000;
 		while ((uart[5] & 0x40) == 0)
 			;
-		riscv_debug_uart_putc('J');
 	}
 #endif
 
@@ -95,12 +58,6 @@ static unsigned long do_bootelf_exec(ulong (*entry)(int, char * const[]),
 	 * and all remaining args
 	 */
 	ret = entry(argc, argv);
-
-#if defined(CONFIG_RISCV)
-	riscv_debug_uart_puts("[bootelf] entry returned ret=");
-	riscv_debug_uart_puthex(ret);
-	riscv_debug_uart_putc('\n');
-#endif
 
 	return ret;
 }
@@ -112,12 +69,6 @@ int do_bootelf(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
 	unsigned long rc; /* Return value from user code */
 	char *sload = NULL;
 	int rcode = 0;
-
-#if defined(CONFIG_RISCV)
-	riscv_debug_uart_puts("[bootelf] argc=");
-	riscv_debug_uart_puthex((unsigned long)argc);
-	riscv_debug_uart_putc('\n');
-#endif
 
 	/* Consume 'bootelf' */
 	argc--; argv++;
