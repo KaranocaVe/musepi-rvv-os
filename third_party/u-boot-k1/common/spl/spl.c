@@ -222,6 +222,14 @@ __weak void spl_board_prepare_for_boot(void)
 	/* Nothing to do! */
 }
 
+__weak uintptr_t spl_uboot_fdt_dest_addr(const struct spl_image_info *spl_image,
+					 ulong dt_len)
+{
+	uintptr_t fdt_addr = spl_image->load_addr + spl_image->size;
+
+	return ALIGN(fdt_addr, 4);
+}
+
 __weak struct image_header *spl_get_load_buffer(ssize_t offset, size_t size)
 {
 	return map_sysmem(CONFIG_SYS_TEXT_BASE + offset, 0);
@@ -311,11 +319,16 @@ static int spl_load_fit_image(struct spl_image_info *spl_image,
 		spl_image->fdt_addr = (void *)dt_data;
 
 		if (spl_image->os == IH_OS_U_BOOT) {
-			/* HACK: U-boot expects FDT at a specific address */
-			fdt_hack = spl_image->load_addr + spl_image->size;
-			fdt_hack = (fdt_hack + 3) & ~3;
-			pr_debug("Relocating FDT to %p\n", spl_image->fdt_addr);
+			/*
+			 * Keep the payload DT away from the U-Boot image
+			 * itself. Some boards relocate the FDT immediately
+			 * after the payload, but that becomes unsafe once the
+			 * payload size shrinks below its own BSS footprint.
+			 */
+			fdt_hack = spl_uboot_fdt_dest_addr(spl_image, dt_len);
+			pr_debug("Relocating FDT to %p\n", (void *)fdt_hack);
 			memcpy((void *)fdt_hack, spl_image->fdt_addr, dt_len);
+			spl_image->fdt_addr = (void *)fdt_hack;
 		}
 	}
 

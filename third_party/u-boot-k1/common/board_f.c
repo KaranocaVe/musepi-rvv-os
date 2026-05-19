@@ -68,6 +68,17 @@
 DECLARE_GLOBAL_DATA_PTR = (gd_t *)(CONFIG_SYS_INIT_GD_ADDR);
 #else
 DECLARE_GLOBAL_DATA_PTR;
+
+#ifdef CONFIG_TARGET_SPACEMIT_K1X
+static void k1_early_uart_putc(int ch)
+{
+	void __iomem *base = (void __iomem *)0xd4017000;
+
+	while (!(readl(base + (5 << 2)) & 0x20))
+		;
+	writel(ch, base);
+}
+#endif
 #endif
 
 /*
@@ -958,6 +969,13 @@ static const init_fnc_t init_sequence_f[] = {
 
 void board_init_f(ulong boot_flags)
 {
+#ifdef CONFIG_TARGET_SPACEMIT_K1X
+#ifdef CONFIG_SPL_BUILD
+	k1_early_uart_putc('G');
+#else
+	k1_early_uart_putc('g');
+#endif
+#endif
 	gd->flags = boot_flags;
 	gd->have_console = 0;
 

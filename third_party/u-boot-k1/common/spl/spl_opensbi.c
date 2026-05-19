@@ -22,6 +22,15 @@ DECLARE_GLOBAL_DATA_PTR;
 
 struct fw_dynamic_info opensbi_info;
 
+static void k1_spl_trace_putc(int ch)
+{
+	void __iomem *base = (void __iomem *)0xd4017000;
+
+	while (!(readl(base + (5 << 2)) & 0x20))
+		;
+	writel(ch, base);
+}
+
 static int spl_opensbi_find_uboot_node(void *blob, int *uboot_node)
 {
 	int fit_images_node, node;
@@ -190,6 +199,7 @@ void spl_invoke_opensbi(struct spl_image_info *spl_image)
 #ifdef CONFIG_SPL_BOOTING_NON_AI_CORE_SUPPORT
 	_wakeup_non_ai_core(spl_image);
 #else
+	k1_spl_trace_putc('O');
 	opensbi_entry(gd->arch.boot_hart, (ulong)spl_image->fdt_addr,
 		      (ulong)&opensbi_info);
 #endif

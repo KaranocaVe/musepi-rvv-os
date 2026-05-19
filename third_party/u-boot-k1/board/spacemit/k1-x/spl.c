@@ -27,7 +27,7 @@
 #include <display_options.h>
 #include <asm/io.h>
 #include <configs/k1-x.h>
-#include "../../drivers/gpio/k1x_gpio.h"
+#include "../../../drivers/gpio/k1x_gpio.h"
 
 #define GEN_CNT			(0xD5001000)
 #define STORAGE_API_P_ADDR	(0xC0838498)
@@ -90,6 +90,18 @@ extern enum board_boot_mode get_boot_storage(void);
 extern ulong read_boot_storage(void *buff, ulong offset, ulong byte_size);
 extern int dram_init_banksize(void);
 extern void spl_fixup_fdt(void *fdt_blob);
+
+uintptr_t spl_uboot_fdt_dest_addr(const struct spl_image_info *spl_image,
+					  ulong dt_len)
+{
+	/*
+	 * Keep the handed-off U-Boot FDT in the same safe staging window used
+	 * by the task boot flow instead of appending it after u-boot-nodtb.bin.
+	 * The local task build trims U-Boot enough that "payload end + FDT"
+	 * overlaps U-Boot proper's BSS and gets zeroed before banner output.
+	 */
+	return UBOOT_SPL_FDT_LOAD_ADDR;
+}
 
 char *product_name;
 extern u32 ddr_cs_num, ddr_datarate, ddr_tx_odt;
