@@ -170,7 +170,12 @@ UBOOT_K1_SRC ?= ./third_party/u-boot-k1
 UBOOT_K1_OUT ?= $(OUTPUT_PATH)/uboot
 UBOOT_K1_DEFCONFIG ?= k1_defconfig
 UBOOT_K1_ENV_FILE ?= $(abspath $(UBOOT_K1_OUT))/task-k1-default-env.txt
-K1_OPENSBI_SOURCE ?= ../asset/uboot-k1-spacemit/fw_dynamic.itb
+OPENSBI_K1_SRC ?= ./third_party/opensbi-k1
+OPENSBI_K1_OUT ?= $(OUTPUT_PATH)/opensbi
+OPENSBI_K1_DEFCONFIG ?= k1_defconfig
+OPENSBI_K1_ITS ?= ./docker/opensbi-k1/fw_dynamic.its.in
+OPENSBI_K1_DOCKER_SCRIPT ?= ./docker/opensbi-k1/build-opensbi-k1.sh
+K1_OPENSBI_SOURCE ?= $(OPENSBI_K1_OUT)/fw_dynamic.itb
 K1_BOOTINFO_SD ?= $(UBOOT_K1_OUT)/bootinfo_sd.bin
 K1_FSBL ?= $(UBOOT_K1_OUT)/FSBL.bin
 K1_BASE_ENV ?= $(UBOOT_K1_OUT)/u-boot-env-default.bin
@@ -268,6 +273,28 @@ endif
 code: all
 	@${OBJDUMP} -S ${ELF} | less
 
+.PHONY : opensbi-k1
+opensbi-k1:
+	@if [ "$(PLATFORM)" != "k1" ]; then \
+		echo "error: opensbi-k1 requires PLATFORM=k1"; \
+		exit 1; \
+	fi
+	@if ! command -v docker >/dev/null 2>&1; then \
+		echo "error: docker is required for opensbi-k1"; \
+		exit 1; \
+	fi
+	@${MKDIR} "$(OPENSBI_K1_OUT)"
+	@docker build -t "$(UBOOT_K1_DOCKER_IMAGE)" -f "$(UBOOT_K1_DOCKERFILE)" .
+	@docker run --rm \
+		-v "$(abspath .)":$(UBOOT_K1_DOCKER_WORKDIR) \
+		-w $(UBOOT_K1_DOCKER_WORKDIR) \
+		-e OPENSBI_K1_SRC="$(abspath $(OPENSBI_K1_SRC))" \
+		-e OPENSBI_K1_OUT="$(abspath $(OPENSBI_K1_OUT))" \
+		-e OPENSBI_K1_DEFCONFIG="$(OPENSBI_K1_DEFCONFIG)" \
+		-e OPENSBI_K1_ITS="$(abspath $(OPENSBI_K1_ITS))" \
+		"$(UBOOT_K1_DOCKER_IMAGE)" \
+		bash "$(OPENSBI_K1_DOCKER_SCRIPT)"
+
 .PHONY : uboot-k1
 uboot-k1:
 	@if [ "$(PLATFORM)" != "k1" ]; then \
@@ -299,6 +326,7 @@ package-k1-task-sd: all
 		echo "error: package-k1-task-sd requires PLATFORM=k1"; \
 		exit 1; \
 	fi
+	@$(MAKE) PLATFORM="$(PLATFORM)" TOOLCHAIN="$(TOOLCHAIN)" opensbi-k1
 	@$(MAKE) PLATFORM="$(PLATFORM)" TOOLCHAIN="$(TOOLCHAIN)" uboot-k1
 	@python3 ./scripts/build_k1_task_sd_image.py \
 		--out-dir "$(K1_SD_IMAGE_OUT)" \
