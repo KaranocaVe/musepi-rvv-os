@@ -227,3 +227,61 @@ def create_default_layout(total_bytes: int) -> ImageLayout:
     return layout
 
 
+def validate_and_resolve_config(config: BuildConfig) -> BuildConfig:
+    resolved = replace(
+        config,
+        out_dir=config.out_dir.expanduser().resolve(),
+        elf=config.elf.expanduser().resolve(),
+        bin=config.bin.expanduser().resolve(),
+        dtb=config.dtb.expanduser().resolve(),
+        env_template=config.env_template.expanduser().resolve(),
+        base_env=config.base_env.expanduser().resolve(),
+        bootinfo=config.bootinfo.expanduser().resolve(),
+        fsbl=config.fsbl.expanduser().resolve(),
+        opensbi=config.opensbi.expanduser().resolve(),
+        uboot=config.uboot.expanduser().resolve(),
+    )
+    if resolved.image_size_mb <= 0:
+        raise ValueError("image-size-mb must be positive")
+
+    for path in [
+        resolved.elf,
+        resolved.bin,
+        resolved.dtb,
+        resolved.env_template,
+        resolved.base_env,
+        resolved.bootinfo,
+        resolved.fsbl,
+        resolved.opensbi,
+        resolved.uboot,
+    ]:
+        if not path.is_file():
+            raise FileNotFoundError(path)
+
+    mke2fs = shutil.which(resolved.mke2fs)
+    if mke2fs is None:
+        candidate = Path(resolved.mke2fs).expanduser()
+        if not candidate.is_file() or not os.access(candidate, os.X_OK):
+            raise FileNotFoundError(f"mke2fs not found or not executable: {resolved.mke2fs}")
+        mke2fs = str(candidate.resolve())
+
+    return replace(resolved, mke2fs=mke2fs)
+
+
+def ensure_file_size(path: Path, limit: int, label: str) -> None:
+    size = path.stat().st_size
+    if size > limit:
+        raise ValueError(f"{label} is too large: {size} > {limit}")
+
+
+def validate_inputs(config: BuildConfig, layout: ImageLayout) -> None:
+    bootinfo_size = config.bootinfo.stat().st_size
+    if bootinfo_size != layout.bootinfo_prefix_bytes:
+        raise ValueError(
+            f"expected {config.bootinfo} to be {layout.bootinfo_prefix_bytes} bytes, "
+            f"got {bootinfo_size}"
+        )
+    ensure_file_size(config.fsbl, layout.fsbl.max_size, "FSBL")
+    ensure_file_size(config.base_env, layout.env.max_size, "base U-Boot env")
+    ensure_file_size(config.opensbi, layout.opensbi.max_size, "OpenSBI")
+    ensure_file_size(config.uboot, layout.uboot.max_size, "U-Boot")
