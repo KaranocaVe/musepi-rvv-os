@@ -108,20 +108,6 @@ static void _exit_trap(ulong code, ulong epc, ulong tval, struct pt_regs *regs)
 		"Store/AMO page fault",
 	};
 
-	riscv_debug_uart_puts("\n[task:uboot-trap] cause=");
-	riscv_debug_uart_puthex(code);
-	riscv_debug_uart_puts(" epc=");
-	riscv_debug_uart_puthex(epc);
-	riscv_debug_uart_puts(" tval=");
-	riscv_debug_uart_puthex(tval);
-	riscv_debug_uart_puts(" satp=");
-	riscv_debug_uart_puthex(csr_read(CSR_SATP));
-	riscv_debug_uart_puts(" ra=");
-	riscv_debug_uart_puthex(regs->ra);
-	riscv_debug_uart_puts(" sp=");
-	riscv_debug_uart_puthex(regs->sp);
-	riscv_debug_uart_puts("\n");
-
 	if (code < ARRAY_SIZE(exception_code)){
 		pr_crit("Unhandled exception: %s\n", exception_code[code]);
 	}
