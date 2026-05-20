@@ -166,17 +166,13 @@ static inline struct sbiret sbi_ecall(long ext, long fid, long arg0, long arg1,
   return ret;
 }
 
-#define SBI_EXT_0_1_SET_TIMER 0L
 #define SBI_EXT_TIME 0x54494d45L
 #define SBI_EXT_TIME_SET_TIMER 0L
 #define SBI_EXT_HSM 0x48534dL
 #define SBI_EXT_HSM_HART_START 0L
 
 static inline struct sbiret sbi_set_timer(uint64_t stime_value) {
-#ifdef CONFIG_PLATFORM_K1
-  // K1 OpenSBI 不支持 SBI TIME 扩展，使用 legacy v0.1 接口。
-  return sbi_ecall(SBI_EXT_0_1_SET_TIMER, 0, (long)stime_value, 0, 0, 0, 0, 0);
-#elif __riscv_xlen == 32
+#if __riscv_xlen == 32
   return sbi_ecall(SBI_EXT_TIME, SBI_EXT_TIME_SET_TIMER, (long)stime_value,
                    (long)(stime_value >> 32), 0, 0, 0, 0);
 #else

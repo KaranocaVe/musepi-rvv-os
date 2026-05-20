@@ -1,0 +1,32 @@
+/dts-v1/;
+
+/ {
+	description = "Configuration to load OpenSBI before U-Boot";
+	#address-cells = <0x02>;
+
+	images {
+		opensbi {
+			description = "OpenSBI fw_dynamic Firmware";
+			type = "firmware";
+			os = "opensbi";
+			arch = "riscv";
+			compression = "none";
+			load = <0x00 0x00>;
+			entry = <0x00 0x00>;
+			data = /incbin/("@FW_DYNAMIC_BIN@");
+
+			hash-1 {
+				algo = "crc32";
+			};
+		};
+	};
+
+	configurations {
+		default = "config_1";
+
+		config_1 {
+			description = "opensbi FIT config";
+			firmware = "opensbi";
+		};
+	};
+};
