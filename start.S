@@ -1,16 +1,12 @@
 #include "platform.h"
 #include "context_layout.h"
 
-#if __riscv_xlen == 64
 #define REG_BYTES 8
-#else
-#define REG_BYTES 4
-#endif
 
 	# 每个 hart 分配 1024 字节栈空间
 	.equ	STACK_SIZE, 1024
 	# 必须与 sizeof(struct context) 保持一致；C 侧由 _Static_assert 守护。
-	.equ	CONTEXT_SIZE, 816
+	.equ	CONTEXT_SIZE, CONTEXT_SIZE_BYTES
 
 	.global	_start
 	.extern trap_vector

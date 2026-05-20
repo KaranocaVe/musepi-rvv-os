@@ -1,7 +1,3 @@
-#ifndef __riscv_xlen
-#define __riscv_xlen 64
-#endif
-
 #include "os.h"
 #include "user_api.h"
 

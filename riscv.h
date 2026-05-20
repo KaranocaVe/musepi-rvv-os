@@ -7,6 +7,10 @@
 #error "__riscv_xlen must be defined by the RISC-V toolchain"
 #endif
 
+#if __riscv_xlen != 64
+#error "task only supports RV64 builds"
+#endif
+
 #define RISCV_XLEN __riscv_xlen
 
 // 返回当前全局指针寄存器 gp 的值。
@@ -118,24 +122,10 @@ static inline void w_sip(reg_t x) { asm volatile("csrw sip, %0" : : "r"(x)); }
 
 // 读取 time 计数器。
 static inline uint64_t r_time64(void) {
-#if __riscv_xlen == 64
   uint64_t x;
 
   asm volatile("csrr %0, time" : "=r"(x));
   return x;
-#else
-  uint32_t hi0;
-  uint32_t hi1;
-  uint32_t lo;
-
-  do {
-    asm volatile("csrr %0, timeh" : "=r"(hi0));
-    asm volatile("csrr %0, time" : "=r"(lo));
-    asm volatile("csrr %0, timeh" : "=r"(hi1));
-  } while (hi0 != hi1);
-
-  return ((uint64_t)hi0 << 32) | lo;
-#endif
 }
 
 struct sbiret {
@@ -172,25 +162,14 @@ static inline struct sbiret sbi_ecall(long ext, long fid, long arg0, long arg1,
 #define SBI_EXT_HSM_HART_START 0L
 
 static inline struct sbiret sbi_set_timer(uint64_t stime_value) {
-#if __riscv_xlen == 32
-  return sbi_ecall(SBI_EXT_TIME, SBI_EXT_TIME_SET_TIMER, (long)stime_value,
-                   (long)(stime_value >> 32), 0, 0, 0, 0);
-#else
   return sbi_ecall(SBI_EXT_TIME, SBI_EXT_TIME_SET_TIMER, (long)stime_value, 0,
                    0, 0, 0, 0);
-#endif
 }
 
 static inline struct sbiret sbi_hart_start(uint64_t hartid, uint64_t start_addr,
                                            uint64_t opaque) {
-#if __riscv_xlen == 32
-  return sbi_ecall(SBI_EXT_HSM, SBI_EXT_HSM_HART_START, (long)hartid,
-                   (long)start_addr, (long)(start_addr >> 32), (long)opaque,
-                   (long)(opaque >> 32), 0);
-#else
   return sbi_ecall(SBI_EXT_HSM, SBI_EXT_HSM_HART_START, (long)hartid,
                    (long)start_addr, (long)opaque, 0, 0, 0);
-#endif
 }
 
 #define SSTATUS_SPP ((reg_t)1U << 8)
