@@ -244,6 +244,15 @@ Timebase:
 统一使用：
 
 ```sh
+make PLATFORM=k1 TOOLCHAIN=llvm
+```
+
+当前 `Makefile` 在 `PLATFORM=k1` 下会默认走 SD 镜像打包链，因此无须再显式
+写出 `package-k1-task-sd`。
+
+如需显式写出目标，以下命令仍然等价：
+
+```sh
 make PLATFORM=k1 TOOLCHAIN=llvm package-k1-task-sd
 ```
 
@@ -262,7 +271,7 @@ make PLATFORM=k1 TOOLCHAIN=llvm package-k1-sd-image
 入口定义在：
 
 - `Makefile`
-- `scripts/build_k1_task_sd_image.py`
+- `tools/build_k1_task_sd_image.py`
 - `boot/env_k1-x-task-sd.txt`
 - `third_party/u-boot-k1/`
 

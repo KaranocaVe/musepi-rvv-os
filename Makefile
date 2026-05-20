@@ -170,16 +170,21 @@ UBOOT_K1_SRC ?= ./third_party/u-boot-k1
 UBOOT_K1_OUT ?= $(OUTPUT_PATH)/uboot
 UBOOT_K1_DEFCONFIG ?= k1_defconfig
 UBOOT_K1_ENV_FILE ?= $(abspath $(UBOOT_K1_OUT))/task-k1-default-env.txt
-K1_OPENSBI_SOURCE ?= ../asset/uboot-k1-spacemit/fw_dynamic.itb
+OPENSBI_K1_SRC ?= ./third_party/opensbi-k1
+OPENSBI_K1_OUT ?= $(OUTPUT_PATH)/opensbi
+OPENSBI_K1_DEFCONFIG ?= k1_defconfig
+OPENSBI_K1_ITS ?= ./build/docker/opensbi-k1/fw_dynamic.its.in
+OPENSBI_K1_DOCKER_SCRIPT ?= ./build/docker/opensbi-k1/build-opensbi-k1.sh
+K1_OPENSBI_SOURCE ?= $(OPENSBI_K1_OUT)/fw_dynamic.itb
 K1_BOOTINFO_SD ?= $(UBOOT_K1_OUT)/bootinfo_sd.bin
 K1_FSBL ?= $(UBOOT_K1_OUT)/FSBL.bin
 K1_BASE_ENV ?= $(UBOOT_K1_OUT)/u-boot-env-default.bin
 K1_OPENSBI ?= $(UBOOT_K1_OUT)/fw_dynamic.itb
 K1_UBOOT ?= $(UBOOT_K1_OUT)/u-boot.itb
-UBOOT_K1_DOCKER_IMAGE ?= musepi-task-uboot-k1:latest
-UBOOT_K1_DOCKERFILE ?= ./docker/uboot-k1/Dockerfile
-UBOOT_K1_DOCKER_WORKDIR ?= $(abspath .)
-UBOOT_K1_DOCKER_SCRIPT ?= ./docker/uboot-k1/build-uboot-k1.sh
+K1_BUILD_DOCKER_IMAGE ?= musepi-task-k1-build:latest
+K1_BUILD_DOCKERFILE ?= ./build/docker/Dockerfile.k1-cross
+K1_BUILD_DOCKER_WORKDIR ?= $(abspath .)
+UBOOT_K1_DOCKER_SCRIPT ?= ./build/docker/uboot-k1/build-uboot-k1.sh
 
 .DEFAULT_GOAL := all
 all: ${OUTPUT_PATH} ${ELF}
@@ -268,6 +273,28 @@ endif
 code: all
 	@${OBJDUMP} -S ${ELF} | less
 
+.PHONY : opensbi-k1
+opensbi-k1:
+	@if [ "$(PLATFORM)" != "k1" ]; then \
+		echo "error: opensbi-k1 requires PLATFORM=k1"; \
+		exit 1; \
+	fi
+	@if ! command -v docker >/dev/null 2>&1; then \
+		echo "error: docker is required for opensbi-k1"; \
+		exit 1; \
+	fi
+	@${MKDIR} "$(OPENSBI_K1_OUT)"
+	@docker build -t "$(K1_BUILD_DOCKER_IMAGE)" -f "$(K1_BUILD_DOCKERFILE)" .
+	@docker run --rm \
+		-v "$(abspath .)":$(K1_BUILD_DOCKER_WORKDIR) \
+		-w $(K1_BUILD_DOCKER_WORKDIR) \
+		-e OPENSBI_K1_SRC="$(abspath $(OPENSBI_K1_SRC))" \
+		-e OPENSBI_K1_OUT="$(abspath $(OPENSBI_K1_OUT))" \
+		-e OPENSBI_K1_DEFCONFIG="$(OPENSBI_K1_DEFCONFIG)" \
+		-e OPENSBI_K1_ITS="$(abspath $(OPENSBI_K1_ITS))" \
+		"$(K1_BUILD_DOCKER_IMAGE)" \
+		bash "$(OPENSBI_K1_DOCKER_SCRIPT)"
+
 .PHONY : uboot-k1
 uboot-k1:
 	@if [ "$(PLATFORM)" != "k1" ]; then \
@@ -281,15 +308,15 @@ uboot-k1:
 	@${RM} "$(UBOOT_K1_OUT)"
 	@${MKDIR} "$(UBOOT_K1_OUT)"
 	@cp "$(abspath $(K1_TASK_ENV_TEMPLATE))" "$(UBOOT_K1_ENV_FILE)"
-	@docker build -t "$(UBOOT_K1_DOCKER_IMAGE)" -f "$(UBOOT_K1_DOCKERFILE)" .
+	@docker build -t "$(K1_BUILD_DOCKER_IMAGE)" -f "$(K1_BUILD_DOCKERFILE)" .
 	@docker run --rm \
-		-v "$(abspath .)":$(UBOOT_K1_DOCKER_WORKDIR) \
-		-w $(UBOOT_K1_DOCKER_WORKDIR) \
+		-v "$(abspath .)":$(K1_BUILD_DOCKER_WORKDIR) \
+		-w $(K1_BUILD_DOCKER_WORKDIR) \
 		-e UBOOT_K1_SRC="$(abspath $(UBOOT_K1_SRC))" \
 		-e UBOOT_K1_OUT="$(abspath $(UBOOT_K1_OUT))" \
 		-e UBOOT_K1_DEFCONFIG="$(UBOOT_K1_DEFCONFIG)" \
 		-e UBOOT_K1_ENV_FILE="$(UBOOT_K1_ENV_FILE)" \
-		"$(UBOOT_K1_DOCKER_IMAGE)" \
+		"$(K1_BUILD_DOCKER_IMAGE)" \
 		bash "$(UBOOT_K1_DOCKER_SCRIPT)"
 	@cp "$(abspath $(K1_OPENSBI_SOURCE))" "$(abspath $(K1_OPENSBI))"
 
@@ -299,8 +326,9 @@ package-k1-task-sd: all
 		echo "error: package-k1-task-sd requires PLATFORM=k1"; \
 		exit 1; \
 	fi
+	@$(MAKE) PLATFORM="$(PLATFORM)" TOOLCHAIN="$(TOOLCHAIN)" opensbi-k1
 	@$(MAKE) PLATFORM="$(PLATFORM)" TOOLCHAIN="$(TOOLCHAIN)" uboot-k1
-	@python3 ./scripts/build_k1_task_sd_image.py \
+	@python3 ./tools/build_k1_task_sd_image.py \
 		--out-dir "$(K1_SD_IMAGE_OUT)" \
 		--elf "$(ELF)" \
 		--bin "$(BIN)" \
