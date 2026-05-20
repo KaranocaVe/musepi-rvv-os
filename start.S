@@ -23,6 +23,8 @@ _start:
 	beq	a1, t1, .Lsecondary_entry
 
 	# ===== 主 hart 启动路径 =====
+	# OpenSBI 把 boot hart id 放在 a0；内核约定 tp 始终缓存当前 hart id。
+	mv	tp, a0
 	la	gp, __global_pointer$
 
 	la	t2, trap_vector

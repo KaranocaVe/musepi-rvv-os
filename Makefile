@@ -173,10 +173,13 @@ UBOOT_K1_DOCKER_SCRIPT ?= ./build/docker/uboot-k1/build-uboot-k1.sh
 .DEFAULT_GOAL := all
 all: ${OUTPUT_PATH} ${ELF}
 
+.PHONY: FORCE
+FORCE:
+
 ${OUTPUT_PATH}:
 	@${MKDIR} $@
 
-$(CONFIG_STAMP): | ${OUTPUT_PATH}
+$(CONFIG_STAMP): FORCE | ${OUTPUT_PATH}
 	@printf '%s\n' \
 		'PLATFORM=$(PLATFORM)' \
 		'TOOLCHAIN=$(TOOLCHAIN)' \
@@ -202,16 +205,20 @@ $(CONFIG_STAMP): | ${OUTPUT_PATH}
 		rm -f "$(CONFIG_STAMP_TMP)"; \
 	fi
 
-${ELF}: ${OBJS}
+${ELF}: $(CONFIG_STAMP) ${OBJS}
 	${CC} ${CPPFLAGS} -E -P -x c os.ld > ${OUTPUT_PATH}/os.ld.generated
-	${LD} ${CFLAGS} ${LDFLAGS} -o ${ELF} $^
+	${LD} ${CFLAGS} ${LDFLAGS} -o ${ELF} ${OBJS}
 	${OBJCOPY} -O binary ${ELF} ${BIN}
 
 ${OUTPUT_PATH}/%.o : %.c $(CONFIG_STAMP) | ${OUTPUT_PATH}
-	${CC} ${CPPFLAGS} ${CFLAGS} -c -o $@ $<
+	@if [ "$<" -nt "$@" ] || [ "$(CONFIG_STAMP)" -nt "$@" ]; then \
+		$(CC) $(CPPFLAGS) $(CFLAGS) -c -o "$@" "$<"; \
+	fi
 
 ${OUTPUT_PATH}/%.o : %.S $(CONFIG_STAMP) | ${OUTPUT_PATH}
-	${CC} ${CPPFLAGS} ${CFLAGS} -c -o $@ $<
+	@if [ "$<" -nt "$@" ] || [ "$(CONFIG_STAMP)" -nt "$@" ]; then \
+		$(CC) $(CPPFLAGS) $(CFLAGS) -c -o "$@" "$<"; \
+	fi
 
 ifeq ($(QEMU_SUPPORTED),1)
 run: all
