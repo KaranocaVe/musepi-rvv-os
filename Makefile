@@ -173,18 +173,18 @@ UBOOT_K1_ENV_FILE ?= $(abspath $(UBOOT_K1_OUT))/task-k1-default-env.txt
 OPENSBI_K1_SRC ?= ./third_party/opensbi-k1
 OPENSBI_K1_OUT ?= $(OUTPUT_PATH)/opensbi
 OPENSBI_K1_DEFCONFIG ?= k1_defconfig
-OPENSBI_K1_ITS ?= ./docker/opensbi-k1/fw_dynamic.its.in
-OPENSBI_K1_DOCKER_SCRIPT ?= ./docker/opensbi-k1/build-opensbi-k1.sh
+OPENSBI_K1_ITS ?= ./build/docker/opensbi-k1/fw_dynamic.its.in
+OPENSBI_K1_DOCKER_SCRIPT ?= ./build/docker/opensbi-k1/build-opensbi-k1.sh
 K1_OPENSBI_SOURCE ?= $(OPENSBI_K1_OUT)/fw_dynamic.itb
 K1_BOOTINFO_SD ?= $(UBOOT_K1_OUT)/bootinfo_sd.bin
 K1_FSBL ?= $(UBOOT_K1_OUT)/FSBL.bin
 K1_BASE_ENV ?= $(UBOOT_K1_OUT)/u-boot-env-default.bin
 K1_OPENSBI ?= $(UBOOT_K1_OUT)/fw_dynamic.itb
 K1_UBOOT ?= $(UBOOT_K1_OUT)/u-boot.itb
-UBOOT_K1_DOCKER_IMAGE ?= musepi-task-uboot-k1:latest
-UBOOT_K1_DOCKERFILE ?= ./docker/uboot-k1/Dockerfile
-UBOOT_K1_DOCKER_WORKDIR ?= $(abspath .)
-UBOOT_K1_DOCKER_SCRIPT ?= ./docker/uboot-k1/build-uboot-k1.sh
+K1_BUILD_DOCKER_IMAGE ?= musepi-task-k1-build:latest
+K1_BUILD_DOCKERFILE ?= ./build/docker/Dockerfile.k1-cross
+K1_BUILD_DOCKER_WORKDIR ?= $(abspath .)
+UBOOT_K1_DOCKER_SCRIPT ?= ./build/docker/uboot-k1/build-uboot-k1.sh
 
 .DEFAULT_GOAL := all
 all: ${OUTPUT_PATH} ${ELF}
@@ -284,15 +284,15 @@ opensbi-k1:
 		exit 1; \
 	fi
 	@${MKDIR} "$(OPENSBI_K1_OUT)"
-	@docker build -t "$(UBOOT_K1_DOCKER_IMAGE)" -f "$(UBOOT_K1_DOCKERFILE)" .
+	@docker build -t "$(K1_BUILD_DOCKER_IMAGE)" -f "$(K1_BUILD_DOCKERFILE)" .
 	@docker run --rm \
-		-v "$(abspath .)":$(UBOOT_K1_DOCKER_WORKDIR) \
-		-w $(UBOOT_K1_DOCKER_WORKDIR) \
+		-v "$(abspath .)":$(K1_BUILD_DOCKER_WORKDIR) \
+		-w $(K1_BUILD_DOCKER_WORKDIR) \
 		-e OPENSBI_K1_SRC="$(abspath $(OPENSBI_K1_SRC))" \
 		-e OPENSBI_K1_OUT="$(abspath $(OPENSBI_K1_OUT))" \
 		-e OPENSBI_K1_DEFCONFIG="$(OPENSBI_K1_DEFCONFIG)" \
 		-e OPENSBI_K1_ITS="$(abspath $(OPENSBI_K1_ITS))" \
-		"$(UBOOT_K1_DOCKER_IMAGE)" \
+		"$(K1_BUILD_DOCKER_IMAGE)" \
 		bash "$(OPENSBI_K1_DOCKER_SCRIPT)"
 
 .PHONY : uboot-k1
@@ -308,15 +308,15 @@ uboot-k1:
 	@${RM} "$(UBOOT_K1_OUT)"
 	@${MKDIR} "$(UBOOT_K1_OUT)"
 	@cp "$(abspath $(K1_TASK_ENV_TEMPLATE))" "$(UBOOT_K1_ENV_FILE)"
-	@docker build -t "$(UBOOT_K1_DOCKER_IMAGE)" -f "$(UBOOT_K1_DOCKERFILE)" .
+	@docker build -t "$(K1_BUILD_DOCKER_IMAGE)" -f "$(K1_BUILD_DOCKERFILE)" .
 	@docker run --rm \
-		-v "$(abspath .)":$(UBOOT_K1_DOCKER_WORKDIR) \
-		-w $(UBOOT_K1_DOCKER_WORKDIR) \
+		-v "$(abspath .)":$(K1_BUILD_DOCKER_WORKDIR) \
+		-w $(K1_BUILD_DOCKER_WORKDIR) \
 		-e UBOOT_K1_SRC="$(abspath $(UBOOT_K1_SRC))" \
 		-e UBOOT_K1_OUT="$(abspath $(UBOOT_K1_OUT))" \
 		-e UBOOT_K1_DEFCONFIG="$(UBOOT_K1_DEFCONFIG)" \
 		-e UBOOT_K1_ENV_FILE="$(UBOOT_K1_ENV_FILE)" \
-		"$(UBOOT_K1_DOCKER_IMAGE)" \
+		"$(K1_BUILD_DOCKER_IMAGE)" \
 		bash "$(UBOOT_K1_DOCKER_SCRIPT)"
 	@cp "$(abspath $(K1_OPENSBI_SOURCE))" "$(abspath $(K1_OPENSBI))"
 
