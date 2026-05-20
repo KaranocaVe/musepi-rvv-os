@@ -59,9 +59,6 @@ struct scheduler_stats {
   uint64_t scheduler_cycles;
 };
 
-#define RVV_VECTOR_REGISTER_COUNT 32U
-#define RVV_QEMU_VLENB 16U
-
 #include "context_layout.h"
 
 struct rvv_context {
@@ -69,8 +66,8 @@ struct rvv_context {
   reg_t vtype;
   reg_t vstart;
   reg_t vcsr;
-  uint8_t vregs[RVV_VECTOR_REGISTER_COUNT][RVV_QEMU_VLENB]
-      __attribute__((aligned(RVV_QEMU_VLENB)));
+  uint8_t vregs[RVV_VECTOR_REGISTER_COUNT][RVV_CONTEXT_VLEN_BYTES]
+      __attribute__((aligned(RVV_CONTEXT_VLEN_BYTES)));
 };
 
 // trap_vector/switch_to 按此布局保存和恢复寄存器。

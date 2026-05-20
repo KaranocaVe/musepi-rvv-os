@@ -8,15 +8,7 @@ TASK_PROFILE ?= qemu-k1-aligned-int
 # 默认走 benchmark-first；显式传 TASK_USER_MODE=legacy 才保留交互提示。
 TASK_USER_MODE ?= benchmark
 
-ifeq ($(PLATFORM),qemu-virt-rv32)
-ARCH_XLEN := 32
-ARCH_MARCH ?= rv32ima_zicsr_zifencei
-ARCH_ABI ?= ilp32
-QEMU ?= qemu-system-riscv32
-QEMU_SMP ?= 3
-PLATFORM_CPPFLAGS += -DCONFIG_PLATFORM_QEMU_VIRT_RV32=1
-QEMU_SUPPORTED := 1
-else ifeq ($(PLATFORM),qemu-virt-rv64)
+ifeq ($(PLATFORM),qemu-virt-rv64)
 ARCH_XLEN := 64
 ARCH_MARCH ?= rv64ima_zicsr_zifencei
 ARCH_ABI ?= lp64
@@ -64,18 +56,10 @@ PLATFORM_CPPFLAGS += -DTASK_PROFILE_NAME=\"$(TASK_PROFILE)\"
 PLATFORM_CPPFLAGS += -DTASK_USER_MODE=\"$(TASK_USER_MODE)\"
 
 ifeq ($(RVV),y)
-ifeq ($(ARCH_XLEN),32)
-QEMU_CPU ?= max32,v=true,vlen=128,elen=32
-else
 QEMU_CPU ?= max,v=true,vlen=128,elen=64
 QEMU_SMP := 8
-endif
-else
-ifeq ($(ARCH_XLEN),32)
-QEMU_CPU ?= rv32
 else
 QEMU_CPU ?= rv64
-endif
 endif
 
 ifeq ($(TIMER_VERBOSE_TICKS),y)
