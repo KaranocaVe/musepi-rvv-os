@@ -1,8 +1,4 @@
-#if __riscv_xlen == 64
 #define SIZE_PTR .dword
-#else
-#define SIZE_PTR .word
-#endif
 
 .section .rodata
 
