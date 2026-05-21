@@ -9,6 +9,14 @@ extern void uart_isr(void);
 // 之后 switch_to() 会把 sscratch 改成当前任务的 context 指针，
 // trap_vector 和调度器始终共享同一份上下文布局契约。
 struct context g_boot_context[MAXNUM_CPU];
+reg_t g_last_switch_target[MAXNUM_CPU];
+#ifdef CONFIG_RVV
+struct context *g_rvv_live_context[MAXNUM_CPU];
+struct context *g_rvv_switch_save_context[MAXNUM_CPU];
+reg_t g_rvv_switch_restore_needed[MAXNUM_CPU];
+reg_t g_rvv_vlenb;
+reg_t g_rvv_context_bytes;
+#endif
 
 #define KERNEL_TRAP_STACK_SIZE 4096U
 
@@ -108,17 +116,24 @@ reg_t trap_handler(reg_t epc, reg_t cause, struct context *cxt) {
       break;
     case MCAUSE_STORE_ACCESS_FAULT:
     case MCAUSE_LOAD_ACCESS_FAULT:
-    case MCAUSE_ILLEGAL_INSTRUCTION:
     case MCAUSE_BREAKPOINT:
       // 实验中的触发指令都按 32 位指令编码，跳过 4 字节即可越过故障指令。
-      kprintf("Exception! Code = %d\n", (int)cause_code);
+      kprintf("Exception! Code = %d epc=0x%lx tval=0x%lx tp=0x%lx\n",
+              (int)cause_code, (unsigned long)epc, (unsigned long)tval,
+              (unsigned long)cxt->tp);
+      return_pc += INSTRUCTION_SIZE_32BIT;
+      break;
+    case MCAUSE_ILLEGAL_INSTRUCTION:
+      kprintf("Exception! Code = %d epc=0x%lx tval=0x%lx tp=0x%lx\n",
+              (int)cause_code, (unsigned long)epc, (unsigned long)tval,
+              (unsigned long)cxt->tp);
       return_pc += INSTRUCTION_SIZE_32BIT;
       break;
     default:
-      kprintf("Unhandled exception! hart=%d cause=0x%lx code=%d epc=0x%lx tval=0x%lx tp=0x%lx sscratch=0x%lx\n",
-              (int)r_tp(), (unsigned long)cause, (int)cause_code,
-              (unsigned long)epc, (unsigned long)tval,
-              (unsigned long)cxt->tp, (unsigned long)cxt);
+      kprintf("Unhandled exception! hart=%d code=%d epc=%p tval=%p sscratch=%p last_switch=%p tp=%d\n",
+              (int)r_tp(), (int)cause_code, (void *)epc, (void *)tval,
+              (void *)cxt, (void *)g_last_switch_target[r_tp()],
+              (int)cxt->tp);
       panic("Unhandled synchronous exception");
       break;
     }

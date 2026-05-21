@@ -1,8 +1,19 @@
+#include "context_layout.h"
+
 #define LOAD		ld
 #define STORE		sd
 #define SIZE_REG	8
 /* 只允许 switch_to() 覆盖 supervisor 返回模式和中断恢复位。 */
 #define SSTATUS_SWITCH_MASK	((1 << 10) | (1 << 9) | (1 << 8) | (1 << 5))
+
+#define RVV_AREA_OFFSET		CONTEXT_RVV_AREA_OFFSET
+#define RVV_VL_OFFSET		RVV_CONTEXT_VL_OFFSET
+#define RVV_VTYPE_OFFSET	RVV_CONTEXT_VTYPE_OFFSET
+#define RVV_VSTART_OFFSET	RVV_CONTEXT_VSTART_OFFSET
+#define RVV_VCSR_OFFSET		RVV_CONTEXT_VCSR_OFFSET
+#define RVV_VREGS_OFFSET	RVV_CONTEXT_VREGS_OFFSET
+#define SSTATUS_VS_MASK		(3 << 9)
+#define SSTATUS_VS_DIRTY	(3 << 9)
 
 /*
  * 保存当前任务的通用寄存器。
@@ -78,6 +89,181 @@
 	LOAD t6,  30*SIZE_REG(\base)
 .endm
 
+#ifdef CONFIG_RVV
+.macro rvv_save base
+	LOAD	t0, RVV_AREA_OFFSET(\base)
+	beqz	t0, 999f
+	csrr	t0, vl
+	LOAD	t2, RVV_AREA_OFFSET(\base)
+	STORE	t0, RVV_VL_OFFSET(t2)
+	csrr	t0, vtype
+	STORE	t0, RVV_VTYPE_OFFSET(t2)
+	csrr	t0, vstart
+	STORE	t0, RVV_VSTART_OFFSET(t2)
+	csrr	t0, vcsr
+	STORE	t0, RVV_VCSR_OFFSET(t2)
+
+	/*
+	 * whole-register load/store 同样受 vstart 约束。
+	 * 为了完整保存整个 VLEN 状态，保存完原始 vstart 后先清零，再执行 vs1r.v。
+	 */
+	csrw	vstart, zero
+	la	t1, g_rvv_vlenb
+	LOAD	t1, 0(t1)
+	addi	t0, t2, RVV_VREGS_OFFSET
+	vs1r.v	v0, (t0)
+	add	t0, t0, t1
+	vs1r.v	v1, (t0)
+	add	t0, t0, t1
+	vs1r.v	v2, (t0)
+	add	t0, t0, t1
+	vs1r.v	v3, (t0)
+	add	t0, t0, t1
+	vs1r.v	v4, (t0)
+	add	t0, t0, t1
+	vs1r.v	v5, (t0)
+	add	t0, t0, t1
+	vs1r.v	v6, (t0)
+	add	t0, t0, t1
+	vs1r.v	v7, (t0)
+	add	t0, t0, t1
+	vs1r.v	v8, (t0)
+	add	t0, t0, t1
+	vs1r.v	v9, (t0)
+	add	t0, t0, t1
+	vs1r.v	v10, (t0)
+	add	t0, t0, t1
+	vs1r.v	v11, (t0)
+	add	t0, t0, t1
+	vs1r.v	v12, (t0)
+	add	t0, t0, t1
+	vs1r.v	v13, (t0)
+	add	t0, t0, t1
+	vs1r.v	v14, (t0)
+	add	t0, t0, t1
+	vs1r.v	v15, (t0)
+	add	t0, t0, t1
+	vs1r.v	v16, (t0)
+	add	t0, t0, t1
+	vs1r.v	v17, (t0)
+	add	t0, t0, t1
+	vs1r.v	v18, (t0)
+	add	t0, t0, t1
+	vs1r.v	v19, (t0)
+	add	t0, t0, t1
+	vs1r.v	v20, (t0)
+	add	t0, t0, t1
+	vs1r.v	v21, (t0)
+	add	t0, t0, t1
+	vs1r.v	v22, (t0)
+	add	t0, t0, t1
+	vs1r.v	v23, (t0)
+	add	t0, t0, t1
+	vs1r.v	v24, (t0)
+	add	t0, t0, t1
+	vs1r.v	v25, (t0)
+	add	t0, t0, t1
+	vs1r.v	v26, (t0)
+	add	t0, t0, t1
+	vs1r.v	v27, (t0)
+	add	t0, t0, t1
+	vs1r.v	v28, (t0)
+	add	t0, t0, t1
+	vs1r.v	v29, (t0)
+	add	t0, t0, t1
+	vs1r.v	v30, (t0)
+	add	t0, t0, t1
+	vs1r.v	v31, (t0)
+999:
+.endm
+
+.macro rvv_restore base
+	LOAD	t2, RVV_AREA_OFFSET(\base)
+	beqz	t2, 999f
+	/*
+	 * whole-register restore 期间必须从元素 0 开始传输；真正的被中断位置
+	 * 在所有寄存器内容恢复完之后再写回 vstart。
+	 */
+	csrw	vstart, zero
+	LOAD	t0, RVV_VTYPE_OFFSET(t2)
+	LOAD	t1, RVV_VL_OFFSET(t2)
+	vsetvl	zero, t1, t0
+
+	la	t1, g_rvv_vlenb
+	LOAD	t1, 0(t1)
+	addi	t0, t2, RVV_VREGS_OFFSET
+	vl1r.v	v0, (t0)
+	add	t0, t0, t1
+	vl1r.v	v1, (t0)
+	add	t0, t0, t1
+	vl1r.v	v2, (t0)
+	add	t0, t0, t1
+	vl1r.v	v3, (t0)
+	add	t0, t0, t1
+	vl1r.v	v4, (t0)
+	add	t0, t0, t1
+	vl1r.v	v5, (t0)
+	add	t0, t0, t1
+	vl1r.v	v6, (t0)
+	add	t0, t0, t1
+	vl1r.v	v7, (t0)
+	add	t0, t0, t1
+	vl1r.v	v8, (t0)
+	add	t0, t0, t1
+	vl1r.v	v9, (t0)
+	add	t0, t0, t1
+	vl1r.v	v10, (t0)
+	add	t0, t0, t1
+	vl1r.v	v11, (t0)
+	add	t0, t0, t1
+	vl1r.v	v12, (t0)
+	add	t0, t0, t1
+	vl1r.v	v13, (t0)
+	add	t0, t0, t1
+	vl1r.v	v14, (t0)
+	add	t0, t0, t1
+	vl1r.v	v15, (t0)
+	add	t0, t0, t1
+	vl1r.v	v16, (t0)
+	add	t0, t0, t1
+	vl1r.v	v17, (t0)
+	add	t0, t0, t1
+	vl1r.v	v18, (t0)
+	add	t0, t0, t1
+	vl1r.v	v19, (t0)
+	add	t0, t0, t1
+	vl1r.v	v20, (t0)
+	add	t0, t0, t1
+	vl1r.v	v21, (t0)
+	add	t0, t0, t1
+	vl1r.v	v22, (t0)
+	add	t0, t0, t1
+	vl1r.v	v23, (t0)
+	add	t0, t0, t1
+	vl1r.v	v24, (t0)
+	add	t0, t0, t1
+	vl1r.v	v25, (t0)
+	add	t0, t0, t1
+	vl1r.v	v26, (t0)
+	add	t0, t0, t1
+	vl1r.v	v27, (t0)
+	add	t0, t0, t1
+	vl1r.v	v28, (t0)
+	add	t0, t0, t1
+	vl1r.v	v29, (t0)
+	add	t0, t0, t1
+	vl1r.v	v30, (t0)
+	add	t0, t0, t1
+	vl1r.v	v31, (t0)
+
+	LOAD	t0, RVV_VSTART_OFFSET(t2)
+	csrw	vstart, t0
+	LOAD	t0, RVV_VCSR_OFFSET(t2)
+	csrw	vcsr, t0
+999:
+.endm
+#endif
+
 .text
 
 /*
@@ -101,6 +287,11 @@ trap_vector:
 
 	csrw	sscratch, t5
 
+#ifdef CONFIG_RVV
+#ifndef CONFIG_RVV_CONTEXT_CORRUPT
+#endif
+#endif
+
 	/* 从 U-mode 陷入时，尽快切到当前 hart 独立的内核 trap 栈。 */
 	csrr	t0, sstatus
 	andi	t0, t0, (1 << 8)
@@ -111,6 +302,11 @@ trap_vector:
 	li	t1, 4096
 	add	sp, sp, t1
 1:
+
+#ifdef CONFIG_RVV
+#ifndef CONFIG_RVV_CONTEXT_CORRUPT
+#endif
+#endif
 
 	csrr	a0, sepc
 	csrr	a1, scause
@@ -134,6 +330,10 @@ trap_vector:
 .globl switch_to
 .balign 4
 switch_to:
+	la	t2, g_last_switch_target
+	slli	t3, tp, 3
+	add	t2, t2, t3
+	STORE	a0, 0(t2)
 	csrci	sstatus, 0x2
 	csrw	sscratch, a0
 	LOAD	t0, 31*SIZE_REG(a0)
@@ -143,7 +343,31 @@ switch_to:
 	csrc	sstatus, t1
 	and	t0, t0, t1
 	csrs	sstatus, t0
-	mv	t6, a0
+#ifdef CONFIG_RVV
+#ifndef CONFIG_RVV_CONTEXT_CORRUPT
+	la	t2, g_rvv_switch_save_context
+	slli	t3, tp, 3
+	add	t2, t2, t3
+	LOAD	t4, 0(t2)
+	beqz	t4, 1f
+	mv	t6, t4
+	rvv_save t6
+	mv	a0, t6
+	call	sched_note_vector_save
+1:
+	la	t2, g_rvv_switch_restore_needed
+	slli	t3, tp, 3
+	add	t2, t2, t3
+	LOAD	t4, 0(t2)
+	beqz	t4, 1f
+	csrr	t6, sscratch
+	rvv_restore t6
+	mv	a0, t6
+	call	sched_note_vector_restore
+1:
+#endif
+#endif
+	csrr	t6, sscratch
 	reg_restore t6
 	sret
 
