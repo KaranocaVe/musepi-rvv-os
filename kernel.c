@@ -16,6 +16,14 @@ reg_t boot_hartid(void) { return g_boot_hart; }
 static void rvv_smoke_test(void) {
   reg_t vl = 0;
   reg_t lane0 = 0;
+  reg_t vlenb = r_vlenb();
+
+  if (g_rvv_vlenb == 0U || g_rvv_context_bytes == 0U) {
+    panic("rvv runtime metadata missing");
+  }
+  if (vlenb != g_rvv_vlenb) {
+    panic("rvv smoke vlenb mismatch");
+  }
 
   asm volatile("vsetivli %0, 4, e32, m1, ta, ma\n"
                "vmv.v.i v0, 7\n"
@@ -28,7 +36,8 @@ static void rvv_smoke_test(void) {
     panic("rvv smoke test failed");
   }
 
-  kprintf("rvv smoke test: ok (vl=%d, lane0=%d)\n", (int)vl, (int)lane0);
+  kprintf("rvv smoke test: ok (vl=%d, lane0=%d, vlenb=%d)\n", (int)vl,
+          (int)lane0, (int)vlenb);
 }
 #endif
 
@@ -77,6 +86,9 @@ void start_kernel(reg_t opaque) {
 
   page_init();
   trap_init();
+#ifdef CONFIG_RVV
+  sched_rvv_init();
+#endif
   sched_init();
   timer_init();
   plic_init();

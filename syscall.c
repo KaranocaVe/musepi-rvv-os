@@ -1,5 +1,6 @@
 #include "syscall.h"
 #include "os.h"
+#include "user_api.h"
 
 #define SYS_WRITE_MAX 1024U
 #define SYS_READ_MAX 1024U
@@ -70,6 +71,70 @@ static int sys_stats_reset(void) {
 
 static int sys_stats_dump(void) { return sched_dump_stats(); }
 
+static int sys_sched_set_policy(int policy) {
+  if (policy != (int)SCHED_POLICY_BASELINE &&
+      policy != (int)SCHED_POLICY_VECTOR_AWARE) {
+    return -1;
+  }
+
+  return sched_set_policy((enum sched_policy)policy);
+}
+
+static int sys_sched_get_stats(struct hpc_stats *stats) {
+  struct scheduler_stats kernel_stats;
+  uint32_t total_context_switches = 0U;
+  uint32_t total_vector_saves = 0U;
+  uint32_t total_vector_restores = 0U;
+
+  if (stats == NULL) {
+    return -1;
+  }
+
+  sched_get_scheduler_stats(&kernel_stats);
+  for (int task_id = 0;; task_id++) {
+    struct task_stats task_stats;
+
+    if (sched_get_task_stats(task_id, &task_stats) != 0) {
+      break;
+    }
+    total_context_switches += task_stats.context_switches;
+    total_vector_saves += task_stats.vector_saves;
+    total_vector_restores += task_stats.vector_restores;
+  }
+  stats->total_switches = kernel_stats.total_switches;
+  stats->total_context_switches = total_context_switches;
+  stats->vector_switches = kernel_stats.vector_switches;
+  stats->vector_mixed_switches = kernel_stats.vector_mixed_switches;
+  stats->vector_affinity_hits = kernel_stats.vector_affinity_hits;
+  stats->total_vector_saves = total_vector_saves;
+  stats->total_vector_restores = total_vector_restores;
+  stats->scheduler_cycles = kernel_stats.scheduler_cycles;
+  return 0;
+}
+
+static int sys_sched_get_task_stats(int task_id, struct hpc_task_stats *stats) {
+  struct sched_task_snapshot snapshot;
+
+  if (stats == NULL) {
+    return -1;
+  }
+
+  if (sched_get_task_snapshot(task_id, &snapshot) != 0) {
+    return -1;
+  }
+
+  stats->task_id = snapshot.task_id;
+  stats->priority = snapshot.priority;
+  stats->flags = snapshot.flags;
+  stats->run_count = snapshot.run_count;
+  stats->run_cycles = snapshot.stats.run_cycles;
+  stats->context_switches = snapshot.stats.context_switches;
+  stats->vector_saves = snapshot.stats.vector_saves;
+  stats->vector_restores = snapshot.stats.vector_restores;
+  stats->preemptions = snapshot.stats.preemptions;
+  return 0;
+}
+
 // 根据保存在上下文中的系统调用号分发，并把返回值写回 a0。
 void do_syscall(struct context *cxt) {
   uint32_t syscall_num;
@@ -98,6 +163,16 @@ void do_syscall(struct context *cxt) {
     break;
   case SYS_stats_dump:
     cxt->a0 = (reg_t)sys_stats_dump();
+    break;
+  case SYS_sched_set_policy:
+    cxt->a0 = (reg_t)sys_sched_set_policy((int)cxt->a0);
+    break;
+  case SYS_sched_get_stats:
+    cxt->a0 = (reg_t)sys_sched_get_stats((struct hpc_stats *)cxt->a0);
+    break;
+  case SYS_sched_get_task_stats:
+    cxt->a0 = (reg_t)sys_sched_get_task_stats(
+        (int)cxt->a0, (struct hpc_task_stats *)cxt->a1);
     break;
   default:
     kprintf("Unknown syscall no: %d\n", (int)syscall_num);

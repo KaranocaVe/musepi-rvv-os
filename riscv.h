@@ -128,6 +128,14 @@ static inline uint64_t r_time64(void) {
   return x;
 }
 
+// 读取当前 hart 的向量寄存器字节宽度（VLEN/8）。
+static inline reg_t r_vlenb(void) {
+  reg_t x;
+
+  asm volatile("csrr %0, vlenb" : "=r"(x));
+  return x;
+}
+
 struct sbiret {
   long error;
   long value;
@@ -186,6 +194,14 @@ static inline struct sbiret sbi_hart_start(uint64_t hartid, uint64_t start_addr,
 #define SSTATUS_VS_INITIAL ((reg_t)1U << SSTATUS_VS_SHIFT)
 #define SSTATUS_VS_CLEAN ((reg_t)2U << SSTATUS_VS_SHIFT)
 #define SSTATUS_VS_DIRTY ((reg_t)3U << SSTATUS_VS_SHIFT)
+
+static inline reg_t sstatus_vs(reg_t status) {
+  return status & SSTATUS_VS_MASK;
+}
+
+static inline reg_t sstatus_with_vs(reg_t status, reg_t vs) {
+  return (status & ~SSTATUS_VS_MASK) | (vs & SSTATUS_VS_MASK);
+}
 
 #define SIE_SEIE ((reg_t)1U << 9)
 #define SIE_STIE ((reg_t)1U << 5)

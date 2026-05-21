@@ -11,9 +11,9 @@ void plic_init(void) {
       (1U << (UART0_IRQ % 32));
   *(volatile uint32_t *)(ptr_t)PLIC_STHRESHOLD(hart) = 0;
 
-  // 开启监督态外部中断和全局中断。
+  // 这里只打开监督态外部中断源；全局 SIE 留给首次 sret 后的真实任务/idle
+  // context.status 恢复，避免 boot context 在启动窗口内接收异步中断。
   w_sie(r_sie() | SIE_SEIE);
-  w_sstatus(r_sstatus() | SSTATUS_SIE);
 }
 
 // 领取当前 hart 待处理的 PLIC 中断号；无中断时返回 0。

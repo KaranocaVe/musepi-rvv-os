@@ -44,4 +44,25 @@ stats_dump:
 	ecall
 	ret
 
+	.globl hpc_set_policy
+	.balign 4
+hpc_set_policy:
+	li	a7, SYS_sched_set_policy
+	ecall
+	ret
+
+	.globl hpc_get_stats
+	.balign 4
+hpc_get_stats:
+	li	a7, SYS_sched_get_stats
+	ecall
+	ret
+
+	.globl hpc_get_task_stats
+	.balign 4
+hpc_get_task_stats:
+	li	a7, SYS_sched_get_task_stats
+	ecall
+	ret
+
 	.end
