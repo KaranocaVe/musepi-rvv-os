@@ -1,6 +1,8 @@
 #ifndef __CONTEXT_LAYOUT_H__
 #define __CONTEXT_LAYOUT_H__
 
+// Clang/GCC 会按目标 ISA 宽度定义 __riscv_xlen。
+// task 内核的上下文契约和汇编入口已经统一收敛到 RV64 单一路径。
 #ifndef __riscv_xlen
 #error "__riscv_xlen must be defined by the RISC-V toolchain"
 #endif
@@ -10,24 +12,14 @@
 #endif
 
 #define CONTEXT_REG_BYTES 8U
-#define CONTEXT_GPR_SLOT_COUNT 33
+#define CONTEXT_GPR_SLOT_COUNT 33U
+#define CONTEXT_SLOT_COUNT (CONTEXT_GPR_SLOT_COUNT + 1U)
 #define CONTEXT_GPR_BYTES (CONTEXT_GPR_SLOT_COUNT * CONTEXT_REG_BYTES)
+#define CONTEXT_SIZE_BYTES (CONTEXT_SLOT_COUNT * CONTEXT_REG_BYTES)
 
 #define RVV_VECTOR_REGISTER_COUNT 32U
-#define RVV_CONTEXT_VLEN_BYTES 16U
 #define RVV_CONTEXT_META_SLOT_COUNT 4
 #define RVV_CONTEXT_META_BYTES (RVV_CONTEXT_META_SLOT_COUNT * CONTEXT_REG_BYTES)
-#define RVV_CONTEXT_VECTOR_BYTES                                             \
-  (RVV_VECTOR_REGISTER_COUNT * RVV_CONTEXT_VLEN_BYTES)
-#define RVV_CONTEXT_SIZE_BYTES                                               \
-  (RVV_CONTEXT_META_BYTES + RVV_CONTEXT_VECTOR_BYTES)
-
-#define CONTEXT_ALIGNMENT_BYTES RVV_CONTEXT_VLEN_BYTES
-#define CONTEXT_ALIGN_UP(value, alignment)                                   \
-  ((((value) + (alignment) - 1U) / (alignment)) * (alignment))
-#define CONTEXT_SIZE_BYTES                                                   \
-  CONTEXT_ALIGN_UP(CONTEXT_GPR_BYTES + RVV_CONTEXT_SIZE_BYTES,               \
-                   CONTEXT_ALIGNMENT_BYTES)
 
 #define CONTEXT_RA_OFFSET 0U
 #define CONTEXT_SP_OFFSET (1U * CONTEXT_REG_BYTES)
@@ -62,5 +54,12 @@
 #define CONTEXT_T6_OFFSET (30U * CONTEXT_REG_BYTES)
 #define CONTEXT_PC_OFFSET (31U * CONTEXT_REG_BYTES)
 #define CONTEXT_STATUS_OFFSET (32U * CONTEXT_REG_BYTES)
+#define CONTEXT_RVV_AREA_OFFSET (33U * CONTEXT_REG_BYTES)
+
+#define RVV_CONTEXT_VL_OFFSET (0U * CONTEXT_REG_BYTES)
+#define RVV_CONTEXT_VTYPE_OFFSET (1U * CONTEXT_REG_BYTES)
+#define RVV_CONTEXT_VSTART_OFFSET (2U * CONTEXT_REG_BYTES)
+#define RVV_CONTEXT_VCSR_OFFSET (3U * CONTEXT_REG_BYTES)
+#define RVV_CONTEXT_VREGS_OFFSET RVV_CONTEXT_META_BYTES
 
 #endif // __CONTEXT_LAYOUT_H__

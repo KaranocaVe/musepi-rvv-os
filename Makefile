@@ -1,16 +1,18 @@
 TOOLCHAIN ?= llvm
 PLATFORM ?= qemu-virt-rv64
-OUTPUT_PATH ?= out/$(PLATFORM)
-RVV ?= n
 RVV_CONTEXT_CORRUPT ?= n
 TIMER_VERBOSE_TICKS ?= n
 TASK_PROFILE ?= qemu-k1-aligned-int
+TASK_BENCH_WARMUP ?= 1
+TASK_BENCH_SAMPLES ?= 5
 # 默认走 benchmark-first；显式传 TASK_USER_MODE=legacy 才保留交互提示。
 TASK_USER_MODE ?= benchmark
+TASK_SCHED_POLICY ?= baseline
+RVV_DEFAULT := n
 
 ifeq ($(PLATFORM),qemu-virt-rv64)
 ARCH_XLEN := 64
-ARCH_MARCH ?= rv64ima_zicsr_zifencei
+ARCH_MARCH_BASE ?= rv64ima_zicsr_zifencei
 ARCH_ABI ?= lp64
 QEMU ?= qemu-system-riscv64
 QEMU_SMP ?= 8
@@ -18,8 +20,9 @@ PLATFORM_CPPFLAGS += -DCONFIG_PLATFORM_QEMU_VIRT_RV64=1
 QEMU_SUPPORTED := 1
 else ifeq ($(PLATFORM),k1)
 ARCH_XLEN := 64
-ARCH_MARCH ?= rv64ima_zicsr_zifencei
+ARCH_MARCH_BASE ?= rv64ima_zicsr_zifencei
 ARCH_ABI ?= lp64
+RVV_DEFAULT := y
 PLATFORM_CPPFLAGS += -DCONFIG_PLATFORM_K1=1
 # 这里默认把 K1 内核直接链接到 U-Boot 当前可稳定执行的低地址 staging 区。
 # 对这块板子的 bootelf 来说，4 GiB 以上的 PT_LOAD 目标地址并不稳定；
@@ -29,6 +32,25 @@ QEMU_SUPPORTED := 0
 else
 $(error unsupported PLATFORM '$(PLATFORM)')
 endif
+
+RVV ?= $(RVV_DEFAULT)
+
+ifeq ($(filter y n,$(RVV)),)
+$(error RVV must be 'y' or 'n', got '$(RVV)')
+endif
+
+ifeq ($(PLATFORM),k1)
+ifeq ($(RVV),y)
+OUTPUT_PATH_DEFAULT := out/k1
+else
+# K1 硬件默认支持 RVV；只有显式要求标量构建时才分流到独立产物目录。
+OUTPUT_PATH_DEFAULT := out/k1-scalar
+endif
+else
+OUTPUT_PATH_DEFAULT := out/$(PLATFORM)
+endif
+
+OUTPUT_PATH ?= $(OUTPUT_PATH_DEFAULT)
 
 ifdef RAM_BASE_OVERRIDE
 PLATFORM_CPPFLAGS += -DPLATFORM_RAM_BASE=$(RAM_BASE_OVERRIDE)
@@ -43,9 +65,14 @@ COMMON_CFLAGS += -fno-pic -fno-omit-frame-pointer -g -Wall -Wextra
 COMMON_CFLAGS += -mcmodel=medany -mno-relax
 COMMON_CFLAGS += -MMD -MP
 
+ARCH_MARCH := $(ARCH_MARCH_BASE)
+RVV_ARCH_CFLAGS :=
+
 ifeq ($(RVV),y)
-ARCH_MARCH := $(ARCH_MARCH)_v
 PLATFORM_CPPFLAGS += -DCONFIG_RVV=1
+# 这些文件需要显式写 RVV 内联汇编/汇编，但不接受编译器自动向量化。
+RVV_ARCH_CFLAGS += -march=$(ARCH_MARCH_BASE)_v -mabi=$(ARCH_ABI)
+RVV_ARCH_CFLAGS += -fno-vectorize -fno-slp-vectorize
 ifeq ($(RVV_CONTEXT_CORRUPT),y)
 PLATFORM_CPPFLAGS += -DCONFIG_RVV_CONTEXT_CORRUPT=1
 endif
@@ -53,7 +80,10 @@ else
 endif
 
 PLATFORM_CPPFLAGS += -DTASK_PROFILE_NAME=\"$(TASK_PROFILE)\"
+PLATFORM_CPPFLAGS += -DTASK_BENCH_WARMUP=$(TASK_BENCH_WARMUP)
+PLATFORM_CPPFLAGS += -DTASK_BENCH_SAMPLES=$(TASK_BENCH_SAMPLES)
 PLATFORM_CPPFLAGS += -DTASK_USER_MODE=\"$(TASK_USER_MODE)\"
+PLATFORM_CPPFLAGS += -DTASK_SCHED_POLICY_NAME=\"$(TASK_SCHED_POLICY)\"
 
 ifeq ($(RVV),y)
 QEMU_CPU ?= max,v=true,vlen=128,elen=64
@@ -128,7 +158,11 @@ SRCS_C = \
 	lock.c \
 	timer.c \
 	syscall.c \
+	hpc_runtime.c \
+	hpc_bench.c \
+	hpc_emit.c \
 	userlib.c \
+	user_rvv.c \
 	user.c \
 
 OBJS_ASM := $(addprefix ${OUTPUT_PATH}/, $(patsubst %.S, %.o, ${SRCS_ASM}))
@@ -189,10 +223,14 @@ $(CONFIG_STAMP): FORCE | ${OUTPUT_PATH}
 		'QEMU_SMP=$(QEMU_SMP)' \
 		'QEMU_CPU=$(QEMU_CPU)' \
 		'RVV=$(RVV)' \
+		'RVV_ARCH_CFLAGS=$(RVV_ARCH_CFLAGS)' \
 		'RVV_CONTEXT_CORRUPT=$(RVV_CONTEXT_CORRUPT)' \
 		'TIMER_VERBOSE_TICKS=$(TIMER_VERBOSE_TICKS)' \
 		'TASK_PROFILE=$(TASK_PROFILE)' \
+		'TASK_BENCH_WARMUP=$(TASK_BENCH_WARMUP)' \
+		'TASK_BENCH_SAMPLES=$(TASK_BENCH_SAMPLES)' \
 		'TASK_USER_MODE=$(TASK_USER_MODE)' \
+		'TASK_SCHED_POLICY=$(TASK_SCHED_POLICY)' \
 		'RAM_BASE_OVERRIDE=$(RAM_BASE_OVERRIDE)' \
 		'RAM_LENGTH_OVERRIDE=$(RAM_LENGTH_OVERRIDE)' \
 		'CPPFLAGS=$(CPPFLAGS)' \
@@ -219,6 +257,14 @@ ${OUTPUT_PATH}/%.o : %.S $(CONFIG_STAMP) | ${OUTPUT_PATH}
 	@if [ "$<" -nt "$@" ] || [ "$(CONFIG_STAMP)" -nt "$@" ]; then \
 		$(CC) $(CPPFLAGS) $(CFLAGS) -c -o "$@" "$<"; \
 	fi
+
+ifeq ($(RVV),y)
+# 只把显式使用 RVV 指令的文件编译成带 V 扩展目标；其余 supervisor 代码保留
+# 标量 ISA，避免编译器在内核路径里偷偷生成向量指令。
+${OUTPUT_PATH}/entry.o: CFLAGS += $(RVV_ARCH_CFLAGS)
+${OUTPUT_PATH}/kernel.o: CFLAGS += $(RVV_ARCH_CFLAGS)
+${OUTPUT_PATH}/user_rvv.o: CFLAGS += $(RVV_ARCH_CFLAGS)
+endif
 
 ifeq ($(QEMU_SUPPORTED),1)
 run: all
@@ -296,7 +342,16 @@ uboot-k1:
 		echo "error: docker is required for uboot-k1"; \
 		exit 1; \
 	fi
-	@${RM} "$(UBOOT_K1_OUT)"
+	@for attempt in 1 2 3; do \
+		if ${RM} "$(UBOOT_K1_OUT)"; then \
+			break; \
+		fi; \
+		if [ "$$attempt" -eq 3 ]; then \
+			echo "error: failed to reset $(UBOOT_K1_OUT)"; \
+			exit 1; \
+		fi; \
+		sleep 1; \
+	done
 	@${MKDIR} "$(UBOOT_K1_OUT)"
 	@cp "$(abspath $(K1_TASK_ENV_TEMPLATE))" "$(UBOOT_K1_ENV_FILE)"
 	@docker build -t "$(K1_BUILD_DOCKER_IMAGE)" -f "$(K1_BUILD_DOCKERFILE)" .
