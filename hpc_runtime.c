@@ -178,3 +178,57 @@ int hpc_parallel_for(int begin, int end, int grain, hpc_parallel_kernel_t kernel
   return 0;
 }
 
+int hpc_barrier(void) {
+  while (g_hpc_runtime.completed_workers < g_hpc_runtime.active_workers) {
+    hpc_cpu_relax(HPC_WORKER_POLL_DELAY);
+  }
+
+  return 0;
+}
+
+int hpc_reduce_sum_i32(const int *partials, int partial_count, int *result) {
+  int sum = 0;
+
+  if (partials == NULL || result == NULL || partial_count < 0) {
+    return -1;
+  }
+
+  for (int i = 0; i < partial_count; i++) {
+    sum += partials[i];
+  }
+
+  *result = sum;
+  return 0;
+}
+
+void hpc_worker_loop(int worker_id) {
+  uint32_t seen_generation = 0U;
+
+  if (worker_id < 0 || worker_id >= HPC_MAX_WORKERS) {
+    return;
+  }
+
+  if (g_hpc_runtime.initialized == 0U) {
+    g_hpc_runtime.initialized = 1U;
+    if (g_hpc_runtime.worker_limit == 0U) {
+      g_hpc_runtime.worker_limit = (uint32_t)hpc_clamp_workers();
+    }
+  }
+
+  g_hpc_runtime.slots[worker_id].ready = 1U;
+  __sync_fetch_and_add(&g_hpc_runtime.ready_workers, 1U);
+  while (g_hpc_runtime.shutdown == 0U) {
+    uint32_t generation = g_hpc_runtime.slots[worker_id].generation;
+
+    if (generation != 0U && generation != seen_generation) {
+      hpc_store_fence();
+      seen_generation = generation;
+      if (g_hpc_runtime.slots[worker_id].done_generation != generation) {
+        hpc_run_chunk_inline(worker_id);
+      }
+      continue;
+    }
+
+    hpc_cpu_relax(HPC_WORKER_POLL_DELAY);
+  }
+}
