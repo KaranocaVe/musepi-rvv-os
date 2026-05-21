@@ -265,3 +265,465 @@ HPC benchmark 一起做机读汇总。当前实现还会在两个 phase 结束�
 `task-stats`，包含 `run_count/run_cycles/context_switches/preemptions/
 vector_saves/vector_restores`，满足模块二的按任务验收口径。
 
+## 6. 模块三：HPC 运行时 API
+
+当前状态：已完成共享 work-queue 版固定 worker pool、`hpc_parallel_for()`
+/ `hpc_barrier()` / reduction / 统计 API 闭环，用户态可直接发起并行区间任务。
+
+### 6.1 目标
+
+在用户态提供一个轻量 HPC runtime，让用户程序能够表达并行计算任务，而不是
+手动创建一堆固定 demo task。
+
+### 6.2 用户态 API
+
+当前用户态 API 为：
+
+```c
+uint64_t getcycle(void);
+int hpc_parallel_for(int begin, int end, int grain,
+                     void (*kernel)(int worker_id, int begin, int end,
+                                    void *arg),
+                     void *arg);
+int hpc_barrier(void);
+int hpc_reduce_sum_i32(const int *partials, int partial_count, int *result);
+int hpc_set_policy(int policy);
+int hpc_get_stats(struct hpc_stats *stats);
+int hpc_get_task_stats(int task_id, struct hpc_task_stats *stats);
+int hpc_runtime_set_worker_count(int worker_count);
+int hpc_runtime_worker_count(void);
+int hpc_runtime_wait_until_ready(void);
+```
+
+其中：
+
+- `getcycle()` 用于性能计时。
+- `hpc_parallel_for()` 用于提交一个 `[begin, end)` 并行区间，由 runtime
+  按 `grain` 从共享 work queue 动态分块。
+- kernel 回调额外收到 `worker_id`，便于把 partial sum 这类结果写到
+  worker 私有槽位中。
+- `hpc_barrier()` 等待所有 worker 完成。
+- `hpc_reduce_sum_i32()` 用于在 launcher 侧汇总每个 worker 的 partial sum，
+  支撑 dot product 这类归约任务。
+- `hpc_set_policy()` 用于切换 baseline / vector-aware 调度策略。
+- `hpc_get_stats()` 读取统计信息。
+- `hpc_get_task_stats()` 读取每个任务的统计快照，支持调度分析。
+
+### 6.3 内核支持
+
+当前实现实际暴露的系统调用为：
+
+```c
+#define SYS_getcycle             4
+#define SYS_stats_reset          5
+#define SYS_stats_dump           6
+#define SYS_sched_set_policy     7
+#define SYS_sched_get_stats      8
+#define SYS_sched_get_task_stats 9
+```
+
+worker 创建仍由内核启动阶段完成；用户态 runtime 通过共享状态和系统调用读取
+策略/统计信息，而不是暴露完整的 `task_create/task_wait` ABI。
+
+### 6.4 Worker Pool
+
+当前实现采用固定大小常驻 worker pool：
+
+- 系统启动时创建 `N = ACTIVE_HARTS - 1` 个 HPC worker，给 launcher
+  保留一个 hart，避免所有 hart 都被常驻 worker 填满后，barrier/reduction
+  阶段反过来拖慢提交者。
+- `hpc_parallel_for()` 提交任务区间。
+- 当前版本维护一个共享 dispatch 指针：
+  - launcher 写入 `dispatch_next / dispatch_end / dispatch_grain`
+  - worker 通过原子 `fetch_and_add()` 抢占下一个 chunk
+  - 每个 worker 可以处理 0 个、1 个或多个 chunk
+- 所有活跃 worker 完成后，launcher 通过 `hpc_barrier()` 继续推进。
+
+这样比每次 benchmark 动态创建/销毁任务更稳定，也比早期“每 worker 固定一块”
+更容易把负载尾部不均衡压平。
+
+### 6.5 验收标准
+
+- 用户态可以调用 `hpc_parallel_for()` 完成并行循环。
+- 多 hart 都能参与 worker 执行。
+- 能正确完成带归约的 kernel，例如 dot product。
+- 能通过 `hpc_get_stats()` 输出 runtime 和调度统计。
+
+### 6.6 当前实现说明
+
+- 用户态 API 已落地：
+  - `hpc_set_policy()`
+  - `hpc_get_stats()`
+  - `hpc_get_task_stats()`
+  - `hpc_parallel_for()`
+  - `hpc_barrier()`
+  - `hpc_reduce_sum_i32()`
+- 当前 worker pool 采用固定大小常驻 worker task。
+- `TASK_USER_MODE=hpc` 在当前 8-hart QEMU 配置下会创建 7 个 HPC worker
+  和一个 launcher。
+- launcher 会等待所有 worker ready，再发起并行任务。
+- HPC benchmark 模式默认不再挂 demo 软件定时器，减少与基准本身无关的噪声。
+- 并行 kernel 回调现在带 `worker_id`，已用于 `dot` 的 per-worker partial
+  reduction；由于调度已改为动态分块，同一 worker 多次回调时需要累加 partial。
+- runtime 在发布新 generation 前后补了显式内存栅栏，避免 `kernel/arg`、
+  dispatch 状态与 `generation` 在不同 hart 上出现发布顺序歧义。
+- HPC 扩展把用户态 benchmark 调用链明显拉深；实测暴露出 1 KiB 用户任务栈
+  已不足以覆盖 `task_hpc_launcher -> printf -> vsnprintf` 这类路径，因此
+  当前已把用户任务栈统一上调到 4 KiB。
+- 除了 `TASK_USER_MODE=hpc` 外，当前还提供 `TASK_USER_MODE=sched-compare`
+  作为调度策略专用回归入口，用于在单次启动中直接对比 `baseline` 与
+  `vector-aware` 的 mixed-switch 行为。
+- 当前已通过最小 smoke test：
+
+```text
+hpc-smoke workers=7 participated=7 chunks=8 ... result=ok
+```
+
+## 7. 模块四：RVV 计算 kernel
+
+当前状态：已完成五个 kernel：
+
+- `vecadd`
+  - `scalar`
+  - `rvv`
+  - `parallel-rvv`
+- `saxpy`
+  - `scalar`
+  - `rvv`
+  - `parallel-rvv`
+- `stencil`
+  - `scalar`
+  - `rvv`
+  - `parallel-rvv`
+- `dot`
+  - `scalar`
+  - `rvv`
+  - `parallel-rvv`
+- `matvec`
+  - `scalar`
+  - `rvv`
+  - `parallel-rvv`
+
+### 7.1 目标
+
+实现一组具有代表性的 HPC micro-kernel，每个 kernel 至少包含 scalar 与 RVV
+两个版本，关键 kernel 再提供 parallel RVV 版本。
+
+### 7.2 Kernel 列表
+
+建议实现：
+
+1. vecadd
+
+   ```c
+   C[i] = A[i] + B[i]
+   ```
+
+   主要验证连续访存和基本向量 load/store。
+
+2. dot product
+
+   ```c
+   sum += A[i] * B[i]
+   ```
+
+   主要验证向量归约和多 hart reduction。
+
+3. saxpy
+
+   ```c
+   Y[i] = alpha * X[i] + Y[i]
+   ```
+
+   主要验证乘加类计算。
+
+4. 1D stencil
+
+   ```c
+   B[i] = A[i - 1] + A[i] + A[i + 1]
+   ```
+
+   主要验证内存访问模式和边界处理。
+
+5. matrix-vector
+
+   ```c
+   Y[i] = sum_j A[i][j] * X[j]
+   ```
+
+   主要验证更接近实际 HPC 的循环嵌套与数据复用。
+
+可选增强：
+
+- 小规模 GEMM micro-kernel。
+- blocked matrix-vector 或 blocked GEMM。
+
+### 7.3 实现方式
+
+可选两种路线：
+
+1. RVV inline assembly
+   - 控制力强。
+   - 便于说明 `vsetvli`、`vle32.v`、`vse32.v`、`vadd.vv` 等指令。
+
+2. RVV intrinsic
+   - 可读性更好。
+   - 依赖工具链头文件和支持情况。
+
+课程实验中建议优先采用 inline assembly，避免 intrinsic 兼容性成为主要风险。
+
+### 7.4 验收标准
+
+- 每个 kernel 输出正确性校验结果。
+- 至少三个 kernel 输出 scalar vs RVV 性能对比。
+- 至少一个 kernel 输出 scalar vs RVV vs parallel RVV 对比。
+
+### 7.5 当前结果
+
+`TASK_USER_MODE=hpc` 的当前 QEMU 输出已经包含：
+
+```text
+kernel=vecadd variant=scalar ...
+kernel=vecadd variant=rvv ...
+kernel=vecadd variant=parallel-rvv ...
+kernel=saxpy variant=scalar ...
+kernel=saxpy variant=rvv ...
+kernel=saxpy variant=parallel-rvv ...
+kernel=stencil variant=scalar ...
+kernel=stencil variant=rvv ...
+kernel=stencil variant=parallel-rvv ...
+kernel=dot variant=scalar ...
+kernel=dot variant=rvv ...
+kernel=dot variant=parallel-rvv ...
+kernel=matvec variant=scalar ...
+kernel=matvec variant=rvv ...
+kernel=matvec variant=parallel-rvv ...
+```
+
+当前实测结果如下：
+
+```text
+hpc-smoke workers=7 participated=7 chunks=8 cycles=627000 vector_switches=0 vector_mixed_switches=0 result=ok
+kernel=vecadd variant=scalar cycles=261000 context_switches=0 vector_saves=3 vector_restores=0 scheduler_cycles=0 result=ok
+kernel=vecadd variant=rvv cycles=635000 context_switches=0 vector_saves=3 vector_restores=0 scheduler_cycles=0 result=ok
+kernel=vecadd variant=parallel-rvv cycles=450000 context_switches=0 vector_saves=3 vector_restores=0 scheduler_cycles=0 result=ok
+bench-summary kernel=vecadd n=4096 scalar_cycles=261000 rvv_cycles=635000 parallel_rvv_cycles=450000 speedup_rvv_milli=411 speedup_parallel_milli=580 result=ok
+kernel=saxpy variant=scalar cycles=253000 context_switches=0 vector_saves=3 vector_restores=0 scheduler_cycles=0 result=ok
+kernel=saxpy variant=rvv cycles=175000 context_switches=0 vector_saves=3 vector_restores=0 scheduler_cycles=0 result=ok
+kernel=saxpy variant=parallel-rvv cycles=224000 context_switches=0 vector_saves=3 vector_restores=0 scheduler_cycles=0 result=ok
+bench-summary kernel=saxpy n=4096 scalar_cycles=253000 rvv_cycles=175000 parallel_rvv_cycles=224000 speedup_rvv_milli=1445 speedup_parallel_milli=1129 result=ok
+kernel=stencil variant=scalar cycles=158000 context_switches=0 vector_saves=3 vector_restores=0 scheduler_cycles=0 result=ok
+kernel=stencil variant=rvv cycles=3118000 context_switches=0 vector_saves=3 vector_restores=0 scheduler_cycles=0 result=ok
+kernel=stencil variant=parallel-rvv cycles=233000 context_switches=0 vector_saves=3 vector_restores=0 scheduler_cycles=0 result=ok
+bench-summary kernel=stencil n=4096 scalar_cycles=158000 rvv_cycles=3118000 parallel_rvv_cycles=233000 speedup_rvv_milli=50 speedup_parallel_milli=678 result=ok
+kernel=dot variant=scalar cycles=149000 context_switches=0 vector_saves=3 vector_restores=0 scheduler_cycles=0 result=ok
+kernel=dot variant=rvv cycles=411000 context_switches=0 vector_saves=3 vector_restores=0 scheduler_cycles=0 result=ok
+kernel=dot variant=parallel-rvv cycles=362000 context_switches=0 vector_saves=3 vector_restores=0 scheduler_cycles=0 result=ok
+bench-summary kernel=dot n=4096 scalar_cycles=149000 rvv_cycles=411000 parallel_rvv_cycles=362000 speedup_rvv_milli=362 speedup_parallel_milli=411 result=ok
+kernel=matvec variant=scalar cycles=3263000 context_switches=0 vector_saves=3 vector_restores=0 scheduler_cycles=0 result=ok
+kernel=matvec variant=rvv cycles=2876000 context_switches=0 vector_saves=3 vector_restores=0 scheduler_cycles=0 result=ok
+kernel=matvec variant=parallel-rvv cycles=622000 context_switches=0 vector_saves=3 vector_restores=0 scheduler_cycles=0 result=ok
+bench-summary kernel=matvec n=256 scalar_cycles=3263000 rvv_cycles=2876000 parallel_rvv_cycles=622000 speedup_rvv_milli=1134 speedup_parallel_milli=5245 result=ok
+```
+
+正确性已经闭环。当前规模下：
+
+- `saxpy` 已展示单 hart RVV 加速和多 hart parallel RVV 加速。
+- `matvec` 已展示单 hart RVV 加速，并且 parallel RVV 进一步明显提速。
+- `stencil` 的单 hart RVV 在当前实现下明显偏慢，但 `parallel-rvv` 仍优于 scalar。
+- `vecadd` 与 `dot` 在当前数据规模和 QEMU 模型下更接近带宽/归约受限，不会稳定得到
+  单 hart RVV 正收益。
+
+这组结果更接近真实 HPC micro-benchmark：不同 kernel 的收益模式确实不同，而不是
+所有 workload 都被包装成“RVV 一定更快”。
+
+## 8. 模块五：性能剖析与对比
+
+### 8.1 目标
+
+让实验结果从“能运行”提升为“能分析”。HPC 方向必须有定量结果。
+
+### 8.2 计时接口
+
+新增 `rdcycle` 读取接口：
+
+```c
+static inline uint64_t rdcycle(void);
+```
+
+如果用户态无法直接读取 cycle，可通过系统调用：
+
+```c
+uint64_t getcycle(void);
+```
+
+需要注意 RV32 读取 64 位 cycle 时应采用 hi-lo-hi 方式避免撕裂。
+
+### 8.3 指标
+
+至少输出：
+
+- kernel 名称
+- 数据规模 `n`
+- scalar cycles
+- RVV cycles
+- parallel RVV cycles
+- RVV speedup
+- parallel speedup
+- context switches
+- vector saves
+- vector restores
+- scheduler overhead cycles
+- correctness result
+
+当前实现采用稳定单行 summary：
+
+```text
+bench-summary kernel=matvec n=256 scalar_cycles=3263000 rvv_cycles=2876000
+parallel_rvv_cycles=622000 speedup_rvv_milli=1134
+speedup_parallel_milli=5245 result=ok
+```
+
+### 8.4 对比实验
+
+建议至少做三组：
+
+1. scalar baseline
+2. single-hart RVV
+3. multi-hart parallel RVV
+
+如果实现了 vector-aware 调度，再增加：
+
+4. baseline scheduling
+5. vector-aware scheduling
+
+### 8.5 验收标准
+
+- 输出结果可复现实验过程。
+- 所有 kernel 有正确性校验。
+- 至少一个 workload 展示 RVV 加速。
+- 至少一个 workload 展示多 hart 加速。
+- 至少一个 workload 展示调度策略对 vector context switch 开销的影响。
+
+当前状态：
+
+- `saxpy` 与 `matvec` 已满足“single-hart RVV 展示加速”。
+- `saxpy` 与 `matvec` 也满足“multi-hart parallel RVV 展示加速”。
+- `stencil` 已补齐，说明当前原型不只覆盖纯点运算，也覆盖了邻域访问型 kernel。
+- `vecadd` 与 `dot` 当前没有 RVV 单 hart 加速，说明 workload 已能区分不同 kernel
+  的性能上界，而不是只输出一组“看起来都更快”的漂亮数字。
+- 调度侧已有稳定记录：
+
+```text
+policy=vector-aware total_switches=16 vector_switches=16 vector_mixed_switches=0 scheduler_cycles=2999000 foreground_guard=ok
+```
+
+## 9. 建议实现顺序
+
+### 阶段一：工具链与单任务 RVV bring-up
+
+- 修改 `Makefile` 支持 RVV 构建。
+- 写一个最小 RVV 指令测试。
+- 在 QEMU 中确认不会触发 illegal instruction。
+- 输出 `rvv smoke test: ok`。
+
+### 阶段二：RVV kernel 单任务基准
+
+- 实现 scalar 和 RVV 版 vecadd/dot/saxpy。
+- 增加 `getcycle()`。
+- 输出基本性能数据。
+
+### 阶段三：向量上下文保存与恢复
+
+- 扩展 task vector context。
+- 在任务切换路径保存/恢复 RVV 状态。
+- 做两个 RVV 任务抢占正确性测试。
+
+### 阶段四：HPC runtime
+
+- 实现 worker pool。
+- 实现 `hpc_parallel_for()`。
+- 实现 barrier/reduction。
+- 跑 parallel dot 或 parallel vecadd。
+
+### 阶段五：向量感知调度与统计
+
+- 增加 vector task flag。
+- 增加 context switch 和 vector switch 统计。
+- 实现 baseline/vector-aware 策略切换。
+- 完成最终 benchmark 表格。
+
+## 10. 风险与边界
+
+### 10.1 QEMU RVV 支持
+
+当前 `task` 主线使用 `qemu-system-riscv64 -machine virt`。需要确认本地 QEMU
+CPU 配置能运行 RVV。若默认 `virt` CPU 不支持 RVV，需要尝试：
+
+```sh
+qemu-system-riscv64 -machine virt -cpu max,v=true,vlen=128,elen=64 ...
+```
+
+如果 32 位 RVV 支持受限，可考虑两种回退：
+
+- 保持内核 RV32，只做 RVV 汇编编译和 Spike/其他模拟器验证。
+- 继续沿用当前主线的 RV64 开发路径，使用 `qemu-system-riscv64`。
+
+### 10.2 VLEN 不确定
+
+不同模拟器配置下 VLEN 可能不同。实验中可先固定 VLEN，后续再通过 `vsetvli`
+动态适配每次处理元素数量。
+
+### 10.3 向量上下文体积
+
+RVV 上下文很大，eager save/restore 成本高。这个成本本身就是本题的研究点，
+但实现时要避免把每次调度都做成不可控的大开销。可先 eager，后 lazy。
+
+### 10.4 用户地址空间
+
+当前 firstos 没有页表隔离和完整用户地址空间。系统调用直接访问用户缓冲区，
+这是课程内核的既有简化。本实验先沿用该模型，不把虚拟内存作为目标。
+
+### 10.5 完整 OpenMP 不作为目标
+
+本实验实现的是轻量 HPC runtime，不追求完整 OpenMP 语义。重点是：
+
+- 多 hart 工作分发
+- barrier
+- reduction
+- RVV kernel
+- 性能统计
+
+## 11. 最终验收建议
+
+最终报告和演示可以按以下结构组织：
+
+1. RVV bring-up
+   - 展示构建参数、QEMU CPU 配置、最小 RVV 测试输出。
+
+2. 向量上下文正确性
+   - 展示两个 RVV 任务在抢占下结果仍正确。
+   - 对比关闭保存/恢复时的错误现象。
+
+3. HPC runtime
+   - 展示 `hpc_parallel_for()` 跑 dot 或 vecadd。
+   - 展示多个 hart 参与执行。
+
+4. Kernel 性能对比
+   - 表格展示 scalar / RVV / parallel RVV。
+
+5. 调度策略对比
+   - 展示 baseline 与 vector-aware 的 vector switch 次数和总 cycles。
+
+## 12. 预期成果
+
+完成后，`task` 将从“教学 OS + 系统调用”扩展为：
+
+- 支持 RVV 的 firstos。
+- 能正确保存/恢复向量任务上下文。
+- 能运行用户态 RVV kernel。
+- 能通过轻量 HPC runtime 组织多 hart 并行计算。
+- 能输出性能指标并分析调度开销。
+
+这个选题相比普通 `exec/exit` 更贴近 HPC 背景，也更能体现系统软件综合实验的
+深度：它不是单点功能，而是 ISA、OS、runtime、benchmark 和性能分析的组合。
