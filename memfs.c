@@ -610,3 +610,96 @@ int memfs_file_write(int inode_index, int *offset, const char *buf,
   return (int)count;
 }
 
+int memfs_dir_readdir(int inode_index, int *offset, struct dirent *out) {
+  struct memfs_inode *dir;
+  int child_index;
+
+  if (offset == NULL || out == NULL) {
+    return -1;
+  }
+
+  spin_lock(&g_memfs_lock);
+  if (inode_index < 0 || inode_index >= MEMFS_MAX_INODES ||
+      !g_memfs_inodes[inode_index].used ||
+      g_memfs_inodes[inode_index].type != MEMFS_TYPE_DIR) {
+    spin_unlock(&g_memfs_lock);
+    return -1;
+  }
+
+  dir = &g_memfs_inodes[inode_index];
+  if (*offset < 0) {
+    *offset = 0;
+  }
+  if (*offset >= dir->child_count) {
+    spin_unlock(&g_memfs_lock);
+    return 0;
+  }
+
+  child_index = dir->children[*offset];
+  if (child_index < 0 || child_index >= MEMFS_MAX_INODES ||
+      !g_memfs_inodes[child_index].used) {
+    spin_unlock(&g_memfs_lock);
+    return -1;
+  }
+
+  out->type = g_memfs_inodes[child_index].type;
+  memfs_copy_name(out->name, g_memfs_inodes[child_index].name);
+  (*offset)++;
+  spin_unlock(&g_memfs_lock);
+  return 1;
+}
+
+int memfs_is_dir(int inode_index) {
+  int is_dir = 0;
+
+  spin_lock(&g_memfs_lock);
+  if (inode_index >= 0 && inode_index < MEMFS_MAX_INODES &&
+      g_memfs_inodes[inode_index].used &&
+      g_memfs_inodes[inode_index].type == MEMFS_TYPE_DIR) {
+    is_dir = 1;
+  }
+  spin_unlock(&g_memfs_lock);
+  return is_dir;
+}
+
+int memfs_write_file_at(int cwd_inode, const char *path, const void *buf,
+                        uint32_t count) {
+  int inode_index;
+  int offset = 0;
+  int parent;
+  char leaf[MEMFS_NAME_MAX + 1];
+
+  if (path == NULL || (count > 0U && buf == NULL)) {
+    return -1;
+  }
+
+  spin_lock(&g_memfs_lock);
+  inode_index = memfs_resolve_path_locked(cwd_inode, path);
+  if (inode_index < 0) {
+    if (memfs_path_parent_locked(cwd_inode, path, &parent, leaf) != 0 ||
+        leaf[0] == '\0') {
+      spin_unlock(&g_memfs_lock);
+      return -1;
+    }
+    inode_index = memfs_create_inode_locked(parent, leaf, MEMFS_TYPE_FILE);
+  }
+  if (inode_index < 0 || inode_index >= MEMFS_MAX_INODES ||
+      !g_memfs_inodes[inode_index].used ||
+      g_memfs_inodes[inode_index].type != MEMFS_TYPE_FILE) {
+    spin_unlock(&g_memfs_lock);
+    return -1;
+  }
+  if (g_memfs_inodes[inode_index].data != NULL) {
+    kfree(g_memfs_inodes[inode_index].data);
+    g_memfs_inodes[inode_index].data = NULL;
+  }
+  g_memfs_inodes[inode_index].size = 0;
+  spin_unlock(&g_memfs_lock);
+
+  if (count > 0U &&
+      memfs_file_write(inode_index, &offset, (const char *)buf, count, 1) !=
+          (int)count) {
+    return -1;
+  }
+  return 0;
+}
