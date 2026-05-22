@@ -1,7 +1,3 @@
-#ifndef __riscv_xlen
-#define __riscv_xlen 64
-#endif
-
 #include "os.h"
 
 // switch_to 由 entry.S 实现。
@@ -11,12 +7,18 @@ extern void switch_to(struct context *next);
 // 1. constants/types/globals
 // ---------------------------------------------------------------------------
 
-#define MAX_TASKS 10
-#define TASK_STACK_SIZE 1024U
+#define MAX_TASKS 16
+// HPC launcher 会经过 printf/vsnprintf 等较深调用链；1 KiB 用户栈已不足以
+// 覆盖当前 benchmark 负载。这里统一提升到 4 KiB，给普通任务和后续扩展留余量。
+#define TASK_STACK_SIZE 4096U
 #define TASK_STACK_ALIGN 16U
 #define TASK_PRIORITY_MIN 1U
 #define TASK_PRIORITY_MAX 8U
 #define SCHED_SMOKE_SWITCH_THRESHOLD 16U
+#define VECTOR_AWARE_BIAS_LIMIT 4U
+// 向量亲和性只在同优先级 ready queue 的头部窗口内生效，避免为追逐 live
+// RVV context 深挖队列，反过来放大公平性和完工时间抖动。
+#define VECTOR_AWARE_HEAD_WINDOW PLATFORM_ACTIVE_HARTS
 
 enum task_state {
   TASK_UNUSED = 0,
@@ -36,6 +38,9 @@ struct task {
   struct context context;
   task_entry_t entry;
   void *stack_allocation;
+#ifdef CONFIG_RVV
+  void *rvv_allocation;
+#endif
   reg_t stack_top;
   uint32_t priority;
   uint32_t flags;
@@ -59,26 +64,98 @@ static int g_current_task[MAXNUM_CPU];
 static struct scheduler_stats g_scheduler_stats;
 static enum sched_policy g_sched_policy = SCHED_POLICY_BASELINE;
 static int g_smoke_stats_emitted = 0;
-#ifdef CONFIG_RVV
-static int g_rvv_context_switch_enabled = 1;
-#endif
+static uint8_t g_last_task_was_vector[MAXNUM_CPU];
+static uint8_t g_vector_bias_streak[MAXNUM_CPU];
 // 抽奖调度的伪随机状态受 g_sched_lock 保护。
 static uint32_t g_lottery_state = 0x13572468U;
 static int g_preemption_enabled = 0;
 
 static uint64_t sched_cycle_now(void);
+static void sched_validate_next_context_or_panic(reg_t hart, int previous,
+                                                 int next,
+                                                 struct context *next_context);
+static int task_is_vector_locked(int task_id);
+static int pick_next_task_vector_aware_locked(reg_t hart);
+static int pick_highest_ready_priority_locked(void);
+static int pick_matching_vector_task_locked(reg_t hart, uint32_t priority,
+                                            int require_live_affinity,
+                                            uint32_t scan_budget);
+static void sched_update_bias_state_locked(reg_t hart, int next_task_id);
+#ifdef CONFIG_RVV
+static void sched_context_clear_rvv_area(struct context *context);
+static void *sched_alloc_rvv_storage_raw(void);
+static reg_t sched_align_rvv_area(reg_t address);
+static void sched_context_attach_rvv_area(struct context *context, void *raw);
+#endif
 
 // ---------------------------------------------------------------------------
 // 2. context/idle helpers
 // ---------------------------------------------------------------------------
 
-// 清空上下文保存区。
+#ifdef CONFIG_RVV
+static void sched_context_clear_rvv_area(struct context *context) {
+  uint8_t *bytes;
+
+  if (context == NULL || context->rvv_area == 0U || g_rvv_context_bytes == 0U) {
+    return;
+  }
+
+  bytes = (uint8_t *)context->rvv_area;
+  for (size_t i = 0; i < (size_t)g_rvv_context_bytes; i++) {
+    bytes[i] = 0;
+  }
+}
+
+static void *sched_alloc_rvv_storage_raw(void) {
+  size_t size;
+
+  if (g_rvv_context_bytes == 0U || g_rvv_vlenb == 0U) {
+    return NULL;
+  }
+
+  size = (size_t)g_rvv_context_bytes + (size_t)g_rvv_vlenb - 1U;
+  return kmalloc(size);
+}
+
+static reg_t sched_align_rvv_area(reg_t address) {
+  reg_t mask;
+
+  if (g_rvv_vlenb == 0U) {
+    return address;
+  }
+
+  mask = g_rvv_vlenb - 1U;
+  return (address + mask) & ~mask;
+}
+
+static void sched_context_attach_rvv_area(struct context *context, void *raw) {
+  if (context == NULL) {
+    panic("attach rvv area null context");
+  }
+  if (raw == NULL) {
+    panic("attach rvv area null storage");
+  }
+
+  context->rvv_area = sched_align_rvv_area((reg_t)raw);
+  sched_context_clear_rvv_area(context);
+}
+#endif
+
+// 清空上下文保存区，但保留外置 RVV 保存区指针。
 static void context_clear(struct context *context) {
   uint8_t *bytes = (uint8_t *)context;
+#ifdef CONFIG_RVV
+  reg_t rvv_area = context->rvv_area;
+#endif
 
   for (size_t i = 0; i < sizeof(*context); i++) {
     bytes[i] = 0;
   }
+
+#ifdef CONFIG_RVV
+  context->rvv_area = rvv_area;
+  sched_context_clear_rvv_area(context);
+#endif
 }
 
 // 将寄存器值向下对齐到 alignment 边界。
@@ -86,13 +163,93 @@ static inline reg_t align_down_reg(reg_t value, uint32_t alignment) {
   return value & ~((reg_t)alignment - 1U);
 }
 
-static inline reg_t sched_initial_status(reg_t base) {
+static inline reg_t sched_initial_status(reg_t base) { return base; }
+
 #ifdef CONFIG_RVV
-  return base | SSTATUS_VS_INITIAL;
-#else
-  return base;
-#endif
+static reg_t sched_task_initial_vs(uint32_t flags) {
+  return (flags & TASK_FLAG_VECTOR) != 0U ? SSTATUS_VS_CLEAN : SSTATUS_VS_OFF;
 }
+
+void sched_rvv_init(void) {
+  reg_t vlenb;
+
+  if (g_rvv_vlenb != 0U) {
+    return;
+  }
+
+  vlenb = r_vlenb();
+  if (vlenb == 0U) {
+    panic("rvv vlenb is zero");
+  }
+  if ((vlenb & (vlenb - 1U)) != 0U) {
+    panic("rvv vlenb is not power of two");
+  }
+
+  g_rvv_vlenb = vlenb;
+  g_rvv_context_bytes =
+      RVV_CONTEXT_META_BYTES + (reg_t)RVV_VECTOR_REGISTER_COUNT * vlenb;
+}
+
+void sched_rvv_init_hart(void) {
+  reg_t vlenb;
+
+  if (g_rvv_vlenb == 0U) {
+    panic("rvv runtime not initialized");
+  }
+
+  vlenb = r_vlenb();
+  if (vlenb != g_rvv_vlenb) {
+    panic("rvv vlenb mismatch across harts");
+  }
+}
+
+static void sched_task_reset_vs_locked(struct task *task) {
+  task->context.status =
+      sstatus_with_vs(task->context.status, sched_task_initial_vs(task->flags));
+}
+
+static int sched_context_holds_live_rvv_locked(const struct context *context) {
+  if (context == NULL) {
+    return 0;
+  }
+
+  for (int hart = 0; hart < MAXNUM_CPU; hart++) {
+    if (g_rvv_live_context[hart] == context) {
+      return 1;
+    }
+  }
+
+  return 0;
+}
+
+static int sched_task_rvv_owned_by_other_hart_locked(int task_id, reg_t hart) {
+  struct context *context;
+
+  if (task_id < 0 || task_id >= g_task_count) {
+    return 0;
+  }
+
+  context = &g_tasks[task_id].context;
+  for (int other = 0; other < MAXNUM_CPU; other++) {
+    if ((reg_t)other == hart) {
+      continue;
+    }
+    if (g_rvv_live_context[other] == context) {
+      return 1;
+    }
+  }
+
+  return 0;
+}
+
+static int sched_task_matches_live_rvv_hart_locked(int task_id, reg_t hart) {
+  if (hart >= MAXNUM_CPU || task_id < 0 || task_id >= g_task_count) {
+    return 0;
+  }
+
+  return g_rvv_live_context[hart] == &g_tasks[task_id].context;
+}
+#endif
 
 // hart 无可运行任务时进入的低功耗空闲循环。
 static void idle_hart_loop(void) {
@@ -163,31 +320,6 @@ static void ready_queue_push_back(int task_id) {
   task->in_ready_queue = 1;
 }
 
-// 从指定优先级队列头部取出任务。
-static int ready_queue_pop_front(uint32_t priority) {
-  struct ready_queue *queue = &g_ready_queues[priority];
-  struct task *task;
-  int task_id = queue->head;
-
-  if (task_id < 0) {
-    return -1;
-  }
-
-  task = &g_tasks[task_id];
-  queue->head = task->next_ready;
-  if (queue->head >= 0) {
-    g_tasks[queue->head].prev_ready = -1;
-  } else {
-    queue->tail = -1;
-  }
-
-  queue->task_count--;
-  task->next_ready = -1;
-  task->prev_ready = -1;
-  task->in_ready_queue = 0;
-  return task_id;
-}
-
 // 前台任务可能不在队头，因此需要支持从队列中间摘除。
 static void ready_queue_remove(int task_id) {
   struct task *task;
@@ -250,6 +382,17 @@ static void scheduler_stats_reset(struct scheduler_stats *stats) {
   }
 }
 
+static void task_stats_live_copy_locked(int task_id, struct task_stats *stats) {
+  *stats = g_tasks[task_id].stats;
+  if (g_tasks[task_id].state == TASK_RUNNING) {
+    uint64_t cycle_now = sched_cycle_now();
+
+    if (cycle_now >= g_tasks[task_id].last_start_cycle) {
+      stats->run_cycles += cycle_now - g_tasks[task_id].last_start_cycle;
+    }
+  }
+}
+
 // 将任务优先级限制在调度器支持的范围内。
 static uint32_t task_normalize_priority(uint32_t priority) {
   if (priority < TASK_PRIORITY_MIN) {
@@ -261,6 +404,11 @@ static uint32_t task_normalize_priority(uint32_t priority) {
   }
 
   return priority;
+}
+
+static int task_is_vector_locked(int task_id) {
+  return task_id >= 0 && task_id < g_task_count &&
+         (g_tasks[task_id].flags & TASK_FLAG_VECTOR) != 0U;
 }
 
 static reg_t task_stack_top(void *stack_allocation) {
@@ -308,16 +456,28 @@ static void task_init_context(struct task *task, reg_t stack_top) {
   task->context.pc = (reg_t)task_bootstrap;
   // SPP=0 表示首次 sret 进入 U-mode，SPIE=1 表示返回后打开中断。
   task->context.status = sched_initial_status(SSTATUS_SPIE);
+#ifdef CONFIG_RVV
+  sched_task_reset_vs_locked(task);
+#endif
 }
 
 static void task_init_ready(int task_id, task_entry_t entry,
                             void *stack_allocation, reg_t stack_top,
+#ifdef CONFIG_RVV
+                            void *rvv_allocation,
+#endif
                             uint32_t priority, uint32_t flags) {
   struct task *task = &g_tasks[task_id];
 
   task_clear(task);
   task->entry = entry;
   task->stack_allocation = stack_allocation;
+#ifdef CONFIG_RVV
+  task->rvv_allocation = rvv_allocation;
+  if ((flags & TASK_FLAG_VECTOR) != 0U) {
+    sched_context_attach_rvv_area(&task->context, rvv_allocation);
+  }
+#endif
   task->stack_top = stack_top;
   task->priority = task_normalize_priority(priority);
   task->flags = flags;
@@ -356,6 +516,7 @@ static struct context *task_run_context_locked(reg_t hart, int task_id,
   return &g_tasks[task_id].context;
 }
 
+#ifdef CONFIG_RVV
 static int sched_task_id_from_context_locked(const struct context *context) {
   if (context == NULL) {
     return -1;
@@ -369,6 +530,7 @@ static int sched_task_id_from_context_locked(const struct context *context) {
 
   return -1;
 }
+#endif
 
 static void sched_note_switch_locked(void) {
   g_scheduler_stats.total_switches++;
@@ -379,6 +541,31 @@ static uint64_t sched_cycle_now(void) {
 
   asm volatile("rdcycle %0" : "=r"(cycle));
   return cycle;
+}
+
+static void sched_validate_next_context_or_panic(reg_t hart, int previous,
+                                                 int next,
+                                                 struct context *next_context) {
+  reg_t next_pc;
+  reg_t next_status;
+
+  if (next_context == NULL) {
+    kprintf("schedule invalid next context: hart=%d previous=%d next=%d ptr=(null)\n",
+            (int)hart, previous, next);
+    panic("schedule next context null");
+  }
+
+  next_pc = next_context->pc;
+  next_status = next_context->status;
+  if (next_pc != 0U) {
+    return;
+  }
+
+  kprintf("schedule invalid next context: hart=%d previous=%d next=%d ptr=%p status=0x%lx tp=0x%lx sp=0x%lx\n",
+          (int)hart, previous, next, (void *)next_context,
+          (unsigned long)next_status, (unsigned long)next_context->tp,
+          (unsigned long)next_context->sp);
+  panic("schedule next context pc is zero");
 }
 
 // ---------------------------------------------------------------------------
@@ -413,6 +600,13 @@ static int pick_foreground_task_locked(void) {
       int next = task->next_ready;
 
       if ((task->flags & TASK_FLAG_FOREGROUND) != 0U) {
+#ifdef CONFIG_RVV
+        reg_t hart = r_tp();
+        if (sched_task_rvv_owned_by_other_hart_locked(task_id, hart)) {
+          task_id = next;
+          continue;
+        }
+#endif
         ready_queue_remove(task_id);
         return task_id;
       }
@@ -445,10 +639,35 @@ static uint32_t sched_ready_weight(int *fallback_priority) {
   return total_weight;
 }
 
+static int pick_first_schedulable_task_locked(reg_t hart) {
+#ifndef CONFIG_RVV
+  (void)hart;
+#endif
+  for (int priority = (int)TASK_PRIORITY_MAX;
+       priority >= (int)TASK_PRIORITY_MIN; priority--) {
+    int task_id = g_ready_queues[priority].head;
+
+    while (task_id >= 0) {
+#ifdef CONFIG_RVV
+      int next = g_tasks[task_id].next_ready;
+      if (sched_task_rvv_owned_by_other_hart_locked(task_id, hart)) {
+        task_id = next;
+        continue;
+      }
+#endif
+      ready_queue_remove(task_id);
+      return task_id;
+    }
+  }
+
+  return -1;
+}
+
 static int pick_lottery_task_locked(void) {
   int fallback_priority;
   uint32_t total_weight = sched_ready_weight(&fallback_priority);
   uint32_t winning_ticket;
+  reg_t hart = r_tp();
 
   if (total_weight == 0U) {
     return -1;
@@ -468,7 +687,19 @@ static int pick_lottery_task_locked(void) {
 
     queue_weight = (uint32_t)priority * queue_tasks;
     if (winning_ticket < queue_weight) {
-      return ready_queue_pop_front((uint32_t)priority);
+      int task_id = g_ready_queues[priority].head;
+
+      while (task_id >= 0) {
+#ifdef CONFIG_RVV
+        int next = g_tasks[task_id].next_ready;
+        if (sched_task_rvv_owned_by_other_hart_locked(task_id, hart)) {
+          task_id = next;
+          continue;
+        }
+#endif
+        ready_queue_remove(task_id);
+        return task_id;
+      }
     }
 
     winning_ticket -= queue_weight;
@@ -478,7 +709,7 @@ static int pick_lottery_task_locked(void) {
     return -1;
   }
 
-  return ready_queue_pop_front((uint32_t)fallback_priority);
+  return pick_first_schedulable_task_locked(hart);
 }
 
 // 选择下一个任务：前台任务优先，否则按优先级权重抽奖。
@@ -492,22 +723,152 @@ static int pick_next_task_locked(void) {
   return pick_lottery_task_locked();
 }
 
-static int pick_next_task_for_policy_locked(void) {
+static int pick_highest_ready_priority_locked(void) {
+  for (int priority = (int)TASK_PRIORITY_MAX;
+       priority >= (int)TASK_PRIORITY_MIN; priority--) {
+    if (g_ready_queues[priority].task_count != 0U) {
+      return priority;
+    }
+  }
+
+  return -1;
+}
+
+static int pick_matching_vector_task_locked(reg_t hart, uint32_t priority,
+                                            int require_live_affinity,
+                                            uint32_t scan_budget) {
+  int task_id;
+  uint32_t scanned = 0U;
+
+  if (priority < TASK_PRIORITY_MIN || priority > TASK_PRIORITY_MAX) {
+    return -1;
+  }
+  if (scan_budget == 0U) {
+    scan_budget = 1U;
+  }
+
+  task_id = g_ready_queues[priority].head;
+  while (task_id >= 0 && scanned < scan_budget) {
+    struct task *task = &g_tasks[task_id];
+    int next = task->next_ready;
+
+    scanned++;
+    if ((task->flags & TASK_FLAG_VECTOR) == 0U) {
+      task_id = next;
+      continue;
+    }
+#ifdef CONFIG_RVV
+    if (sched_task_rvv_owned_by_other_hart_locked(task_id, hart)) {
+      task_id = next;
+      continue;
+    }
+    if (require_live_affinity &&
+        !sched_task_matches_live_rvv_hart_locked(task_id, hart)) {
+      task_id = next;
+      continue;
+    }
+#else
+    (void)hart;
+    (void)require_live_affinity;
+#endif
+    ready_queue_remove(task_id);
+    return task_id;
+  }
+
+  return -1;
+}
+
+static int pick_next_task_vector_aware_locked(reg_t hart) {
+  int foreground = pick_foreground_task_locked();
+  int highest_priority;
+
+  if (foreground >= 0) {
+    return foreground;
+  }
+
+  highest_priority = pick_highest_ready_priority_locked();
+  if (highest_priority < 0) {
+    return -1;
+  }
+
+  if (hart < MAXNUM_CPU && g_last_task_was_vector[hart] != 0U &&
+      g_vector_bias_streak[hart] < VECTOR_AWARE_BIAS_LIMIT) {
+    int vector_task = pick_matching_vector_task_locked(
+        hart, (uint32_t)highest_priority, 1, VECTOR_AWARE_HEAD_WINDOW);
+
+    if (vector_task >= 0) {
+      g_scheduler_stats.vector_affinity_hits++;
+      return vector_task;
+    }
+
+    vector_task = pick_matching_vector_task_locked(hart,
+                                                   (uint32_t)highest_priority,
+                                                   0,
+                                                   VECTOR_AWARE_HEAD_WINDOW);
+    if (vector_task >= 0) {
+      return vector_task;
+    }
+  }
+
+  return pick_lottery_task_locked();
+}
+
+static void sched_update_bias_state_locked(reg_t hart, int next_task_id) {
+  int next_is_vector = task_is_vector_locked(next_task_id);
+
+  if (hart >= MAXNUM_CPU) {
+    return;
+  }
+
+  if (next_task_id < 0) {
+    g_last_task_was_vector[hart] = 0U;
+    g_vector_bias_streak[hart] = 0U;
+    return;
+  }
+
+  if (next_is_vector) {
+    if (g_last_task_was_vector[hart] != 0U &&
+        g_vector_bias_streak[hart] < 0xffU) {
+      g_vector_bias_streak[hart]++;
+    } else {
+      g_vector_bias_streak[hart] = 1U;
+    }
+    g_last_task_was_vector[hart] = 1U;
+    return;
+  }
+
+  g_last_task_was_vector[hart] = 0U;
+  g_vector_bias_streak[hart] = 0U;
+}
+
+static int pick_next_task_for_policy_locked(reg_t hart) {
   switch (g_sched_policy) {
   case SCHED_POLICY_BASELINE:
-  case SCHED_POLICY_VECTOR_AWARE:
     return pick_next_task_locked();
+  case SCHED_POLICY_VECTOR_AWARE:
+    return pick_next_task_vector_aware_locked(hart);
   default:
     return pick_next_task_locked();
   }
 }
 
 static void sched_reset_stats_locked(void) {
+  uint64_t cycle_now = sched_cycle_now();
+
   scheduler_stats_reset(&g_scheduler_stats);
   g_smoke_stats_emitted = 0;
+  for (int hart = 0; hart < MAXNUM_CPU; hart++) {
+    g_last_task_was_vector[hart] = 0U;
+    g_vector_bias_streak[hart] = 0U;
+  }
   for (int task_id = 0; task_id < g_task_count; task_id++) {
     task_stats_reset(&g_tasks[task_id].stats);
-    g_tasks[task_id].last_start_cycle = 0;
+    g_tasks[task_id].run_count = 0U;
+    if (g_tasks[task_id].state == TASK_RUNNING) {
+      g_tasks[task_id].last_start_cycle = cycle_now;
+    } else {
+      g_tasks[task_id].last_start_cycle = 0U;
+    }
   }
 }
 
@@ -530,12 +891,24 @@ static int sched_should_emit_smoke_locked(void) {
 
 // 初始化调度器全局状态，并初始化当前 hart 的本地调度状态。
 void sched_init(void) {
+#ifdef CONFIG_RVV
+  if (g_rvv_vlenb == 0U) {
+    panic("sched_init before rvv runtime init");
+  }
+#endif
   for (int i = 0; i < MAX_TASKS; i++) {
-  task_clear(&g_tasks[i]);
+    task_clear(&g_tasks[i]);
   }
   for (int hart = 0; hart < MAXNUM_CPU; hart++) {
     context_clear(&g_idle_contexts[hart]);
     g_current_task[hart] = -1;
+    g_last_task_was_vector[hart] = 0U;
+    g_vector_bias_streak[hart] = 0U;
+#ifdef CONFIG_RVV
+    g_rvv_live_context[hart] = NULL;
+    g_rvv_switch_save_context[hart] = NULL;
+    g_rvv_switch_restore_needed[hart] = 0U;
+#endif
   }
   for (uint32_t priority = TASK_PRIORITY_MIN; priority <= TASK_PRIORITY_MAX;
        priority++) {
@@ -548,9 +921,6 @@ void sched_init(void) {
   g_sched_policy = SCHED_POLICY_BASELINE;
   g_lottery_state = 0x13572468U;
   g_preemption_enabled = 0;
-#ifdef CONFIG_RVV
-  g_rvv_context_switch_enabled = 1;
-#endif
   sched_init_hart();
 }
 
@@ -564,6 +934,9 @@ void sched_init_hart(void) {
 
   g_current_task[hart] = -1;
   sched_idle_context_for_hart(hart);
+#ifdef CONFIG_RVV
+  sched_rvv_init_hart();
+#endif
   // 允许软件中断，主动 yield 也统一走 trap 保存现场。
   w_sie(r_sie() | SIE_SSIE);
 }
@@ -638,7 +1011,26 @@ int sched_get_task_stats(int task_id, struct task_stats *stats) {
     spin_unlock(&g_sched_lock);
     return -1;
   }
-  *stats = g_tasks[task_id].stats;
+  task_stats_live_copy_locked(task_id, stats);
+  spin_unlock(&g_sched_lock);
+  return 0;
+}
+
+int sched_get_task_snapshot(int task_id, struct sched_task_snapshot *snapshot) {
+  if (snapshot == NULL) {
+    return -1;
+  }
+
+  spin_lock(&g_sched_lock);
+  if (task_id < 0 || task_id >= g_task_count) {
+    spin_unlock(&g_sched_lock);
+    return -1;
+  }
+  snapshot->task_id = (uint32_t)task_id;
+  snapshot->priority = g_tasks[task_id].priority;
+  snapshot->flags = g_tasks[task_id].flags;
+  snapshot->run_count = g_tasks[task_id].run_count;
+  task_stats_live_copy_locked(task_id, &snapshot->stats);
   spin_unlock(&g_sched_lock);
   return 0;
 }
@@ -662,9 +1054,11 @@ int sched_dump_stats(void) {
   }
   spin_unlock(&g_sched_lock);
 
-  kprintf("policy=%s total_switches=%d vector_switches=%d scheduler_cycles=%ld foreground_guard=%s\n",
+  kprintf("policy=%s total_switches=%d vector_switches=%d vector_mixed_switches=%d vector_affinity_hits=%d scheduler_cycles=%ld foreground_guard=%s\n",
           sched_policy_name(policy), (int)stats.total_switches,
-          (int)stats.vector_switches, (long)stats.scheduler_cycles, "ok");
+          (int)stats.vector_switches, (int)stats.vector_mixed_switches,
+          (int)stats.vector_affinity_hits,
+          (long)stats.scheduler_cycles, "ok");
   kprintf("kernel=stats-probe variant=%s cycles=%ld context_switches=%d vector_saves=%d vector_restores=%d scheduler_cycles=%ld result=ok\n",
           sched_policy_name(policy), (long)total_run_cycles,
           (int)total_context_switches, (int)total_vector_saves,
@@ -676,6 +1070,9 @@ int sched_dump_stats(void) {
 int task_create_with_flags(task_entry_t entry, uint32_t priority,
                            uint32_t flags) {
   void *stack_allocation;
+#ifdef CONFIG_RVV
+  void *rvv_allocation = NULL;
+#endif
   reg_t stack_top;
   int task_id;
 
@@ -689,15 +1086,32 @@ int task_create_with_flags(task_entry_t entry, uint32_t priority,
   }
   stack_top = task_stack_top(stack_allocation);
 
+#ifdef CONFIG_RVV
+  if ((flags & TASK_FLAG_VECTOR) != 0U) {
+    rvv_allocation = sched_alloc_rvv_storage_raw();
+    if (rvv_allocation == NULL) {
+      kfree(stack_allocation);
+      return -1;
+    }
+  }
+#endif
+
   spin_lock(&g_sched_lock);
   task_id = task_alloc_slot_locked();
   if (task_id < 0) {
     spin_unlock(&g_sched_lock);
     kfree(stack_allocation);
+#ifdef CONFIG_RVV
+    kfree(rvv_allocation);
+#endif
     return -1;
   }
 
-  task_init_ready(task_id, entry, stack_allocation, stack_top, priority, flags);
+  task_init_ready(task_id, entry, stack_allocation, stack_top,
+#ifdef CONFIG_RVV
+                  rvv_allocation,
+#endif
+                  priority, flags);
   spin_unlock(&g_sched_lock);
   return 0;
 }
@@ -727,26 +1141,44 @@ int task_current_is_foreground(void) {
 }
 
 #ifdef CONFIG_RVV
-int sched_rvv_context_enabled(void) { return g_rvv_context_switch_enabled; }
+int sched_rvv_context_enabled(void) { return g_rvv_vlenb != 0U; }
 
 void sched_note_vector_save(struct context *context) {
   int task_id;
+  reg_t hart = r_tp();
 
   spin_lock(&g_sched_lock);
   task_id = sched_task_id_from_context_locked(context);
   if (task_id >= 0) {
     g_tasks[task_id].stats.vector_saves++;
+    g_tasks[task_id].context.status =
+        sstatus_with_vs(g_tasks[task_id].context.status, SSTATUS_VS_CLEAN);
+  }
+  if (hart < MAXNUM_CPU) {
+    if (g_rvv_live_context[hart] == context) {
+      g_rvv_live_context[hart] = NULL;
+    }
+    if (g_rvv_switch_save_context[hart] == context) {
+      g_rvv_switch_save_context[hart] = NULL;
+    }
   }
   spin_unlock(&g_sched_lock);
 }
 
 void sched_note_vector_restore(struct context *context) {
   int task_id;
+  reg_t hart = r_tp();
 
   spin_lock(&g_sched_lock);
   task_id = sched_task_id_from_context_locked(context);
   if (task_id >= 0) {
     g_tasks[task_id].stats.vector_restores++;
+    g_tasks[task_id].context.status =
+        sstatus_with_vs(g_tasks[task_id].context.status, SSTATUS_VS_CLEAN);
+  }
+  if (hart < MAXNUM_CPU) {
+    g_rvv_live_context[hart] = context;
+    g_rvv_switch_restore_needed[hart] = 0U;
   }
   spin_unlock(&g_sched_lock);
 }
@@ -779,16 +1211,41 @@ void schedule(void) {
   previous = g_current_task[hart];
   task_make_ready_locked(previous);
 
-  next = pick_next_task_for_policy_locked();
+  next = pick_next_task_for_policy_locked(hart);
   if (next >= 0) {
     next_context = task_run_context_locked(hart, next, cycle_start);
   } else {
     g_current_task[hart] = -1;
     next_context = sched_idle_context_for_hart(hart);
   }
+  sched_update_bias_state_locked(hart, next);
 #ifdef CONFIG_RVV
-  if (previous >= 0 || next >= 0) {
-    g_scheduler_stats.vector_switches++;
+  g_rvv_switch_save_context[hart] = NULL;
+  g_rvv_switch_restore_needed[hart] = 0U;
+  if (next >= 0) {
+    int will_save = 0;
+    int will_restore = 0;
+    reg_t next_vs = sstatus_vs(g_tasks[next].context.status);
+
+    if ((g_tasks[next].flags & TASK_FLAG_VECTOR) != 0U &&
+        g_rvv_live_context[hart] != NULL &&
+        g_rvv_live_context[hart] != &g_tasks[next].context) {
+      g_rvv_switch_save_context[hart] = g_rvv_live_context[hart];
+      will_save = 1;
+    }
+    if ((g_tasks[next].flags & TASK_FLAG_VECTOR) != 0U &&
+        !sched_context_holds_live_rvv_locked(&g_tasks[next].context) &&
+        (next_vs == SSTATUS_VS_CLEAN || next_vs == SSTATUS_VS_DIRTY)) {
+      g_rvv_switch_restore_needed[hart] = 1U;
+      will_restore = 1;
+    }
+    if (will_save || will_restore) {
+      g_scheduler_stats.vector_switches++;
+      if (previous >= 0 && next >= 0 &&
+          task_is_vector_locked(previous) != task_is_vector_locked(next)) {
+        g_scheduler_stats.vector_mixed_switches++;
+      }
+    }
   }
 #endif
   sched_note_switch_locked();
@@ -801,6 +1258,7 @@ void schedule(void) {
     (void)sched_dump_stats();
   }
 
+  sched_validate_next_context_or_panic(hart, previous, next, next_context);
   switch_to(next_context);
   panic("switch_to returned unexpectedly");
 }

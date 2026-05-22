@@ -176,8 +176,10 @@ void timer_init(void) {
 
   timer_arm_first_interrupt_for_hart((int)hart);
 
+  // 这里只打通当前 hart 的 supervisor timer interrupt 源。
+  // 全局 SIE 必须等首次 switch_to()/sret 建立真实运行上下文后再由
+  // 目标 context.status 接管，避免启动期仍停留在 boot context 时被异步打断。
   w_sie(r_sie() | SIE_STIE);
-  w_sstatus(r_sstatus() | SSTATUS_SIE);
 }
 
 // 创建一次性软件定时器。

@@ -7,6 +7,10 @@
 #error "__riscv_xlen must be defined by the RISC-V toolchain"
 #endif
 
+#if __riscv_xlen != 64
+#error "task only supports RV64 builds"
+#endif
+
 #define RISCV_XLEN __riscv_xlen
 
 // 返回当前全局指针寄存器 gp 的值。
@@ -118,24 +122,18 @@ static inline void w_sip(reg_t x) { asm volatile("csrw sip, %0" : : "r"(x)); }
 
 // 读取 time 计数器。
 static inline uint64_t r_time64(void) {
-#if __riscv_xlen == 64
   uint64_t x;
 
   asm volatile("csrr %0, time" : "=r"(x));
   return x;
-#else
-  uint32_t hi0;
-  uint32_t hi1;
-  uint32_t lo;
+}
 
-  do {
-    asm volatile("csrr %0, timeh" : "=r"(hi0));
-    asm volatile("csrr %0, time" : "=r"(lo));
-    asm volatile("csrr %0, timeh" : "=r"(hi1));
-  } while (hi0 != hi1);
+// 读取当前 hart 的向量寄存器字节宽度（VLEN/8）。
+static inline reg_t r_vlenb(void) {
+  reg_t x;
 
-  return ((uint64_t)hi0 << 32) | lo;
-#endif
+  asm volatile("csrr %0, vlenb" : "=r"(x));
+  return x;
 }
 
 struct sbiret {
@@ -172,25 +170,14 @@ static inline struct sbiret sbi_ecall(long ext, long fid, long arg0, long arg1,
 #define SBI_EXT_HSM_HART_START 0L
 
 static inline struct sbiret sbi_set_timer(uint64_t stime_value) {
-#if __riscv_xlen == 32
-  return sbi_ecall(SBI_EXT_TIME, SBI_EXT_TIME_SET_TIMER, (long)stime_value,
-                   (long)(stime_value >> 32), 0, 0, 0, 0);
-#else
   return sbi_ecall(SBI_EXT_TIME, SBI_EXT_TIME_SET_TIMER, (long)stime_value, 0,
                    0, 0, 0, 0);
-#endif
 }
 
 static inline struct sbiret sbi_hart_start(uint64_t hartid, uint64_t start_addr,
                                            uint64_t opaque) {
-#if __riscv_xlen == 32
-  return sbi_ecall(SBI_EXT_HSM, SBI_EXT_HSM_HART_START, (long)hartid,
-                   (long)start_addr, (long)(start_addr >> 32), (long)opaque,
-                   (long)(opaque >> 32), 0);
-#else
   return sbi_ecall(SBI_EXT_HSM, SBI_EXT_HSM_HART_START, (long)hartid,
                    (long)start_addr, (long)opaque, 0, 0, 0);
-#endif
 }
 
 #define SSTATUS_SPP ((reg_t)1U << 8)
@@ -207,6 +194,14 @@ static inline struct sbiret sbi_hart_start(uint64_t hartid, uint64_t start_addr,
 #define SSTATUS_VS_INITIAL ((reg_t)1U << SSTATUS_VS_SHIFT)
 #define SSTATUS_VS_CLEAN ((reg_t)2U << SSTATUS_VS_SHIFT)
 #define SSTATUS_VS_DIRTY ((reg_t)3U << SSTATUS_VS_SHIFT)
+
+static inline reg_t sstatus_vs(reg_t status) {
+  return status & SSTATUS_VS_MASK;
+}
+
+static inline reg_t sstatus_with_vs(reg_t status, reg_t vs) {
+  return (status & ~SSTATUS_VS_MASK) | (vs & SSTATUS_VS_MASK);
+}
 
 #define SIE_SEIE ((reg_t)1U << 9)
 #define SIE_STIE ((reg_t)1U << 5)
