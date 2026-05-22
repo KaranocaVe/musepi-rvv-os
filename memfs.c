@@ -278,3 +278,118 @@ static int memfs_resolve_path_locked(int cwd_inode, const char *path) {
   return current;
 }
 
+static int memfs_create_inode_locked(int parent, const char *name, int type) {
+  int inode_index;
+
+  if (parent < 0 || parent >= MEMFS_MAX_INODES || name == NULL ||
+      name[0] == '\0' || memfs_name_len(name) > MEMFS_NAME_MAX) {
+    return -1;
+  }
+  if (memfs_find_child_locked(parent, name) >= 0) {
+    return -1;
+  }
+
+  inode_index = memfs_alloc_inode_locked();
+  if (inode_index < 0) {
+    return -1;
+  }
+
+  g_memfs_inodes[inode_index].type = type;
+  memfs_copy_name(g_memfs_inodes[inode_index].name, name);
+  if (memfs_add_child_locked(parent, inode_index) != 0) {
+    memfs_inode_reset(&g_memfs_inodes[inode_index]);
+    return -1;
+  }
+  return inode_index;
+}
+
+void memfs_init(void) {
+  spinlock_init(&g_memfs_lock);
+  for (int i = 0; i < MEMFS_MAX_INODES; i++) {
+    memfs_inode_reset(&g_memfs_inodes[i]);
+  }
+
+  g_memfs_inodes[0].used = 1;
+  g_memfs_inodes[0].type = MEMFS_TYPE_DIR;
+  g_memfs_inodes[0].parent = 0;
+  g_memfs_inodes[0].name[0] = '/';
+  g_memfs_inodes[0].name[1] = '\0';
+}
+
+int memfs_open_at(int cwd_inode, const char *path, int flags) {
+  int inode_index;
+  int parent;
+  char leaf[MEMFS_NAME_MAX + 1];
+
+  spin_lock(&g_memfs_lock);
+  inode_index = memfs_resolve_path_locked(cwd_inode, path);
+  if (inode_index < 0 && (flags & O_CREATE) != 0) {
+    if (memfs_path_parent_locked(cwd_inode, path, &parent, leaf) != 0 ||
+        leaf[0] == '\0') {
+      spin_unlock(&g_memfs_lock);
+      return -1;
+    }
+    inode_index = memfs_create_inode_locked(parent, leaf, MEMFS_TYPE_FILE);
+  }
+  if (inode_index < 0 || !g_memfs_inodes[inode_index].used) {
+    spin_unlock(&g_memfs_lock);
+    return -1;
+  }
+  if (g_memfs_inodes[inode_index].type != MEMFS_TYPE_FILE &&
+      g_memfs_inodes[inode_index].type != MEMFS_TYPE_DIR) {
+    spin_unlock(&g_memfs_lock);
+    return -1;
+  }
+  if ((flags & O_TRUNC) != 0 && g_memfs_inodes[inode_index].type == MEMFS_TYPE_FILE) {
+    if (g_memfs_inodes[inode_index].data != NULL) {
+      kfree(g_memfs_inodes[inode_index].data);
+      g_memfs_inodes[inode_index].data = NULL;
+    }
+    g_memfs_inodes[inode_index].size = 0;
+  }
+  spin_unlock(&g_memfs_lock);
+  return inode_index;
+}
+
+int memfs_mkdir_at(int cwd_inode, const char *path) {
+  int parent;
+  char leaf[MEMFS_NAME_MAX + 1];
+  int inode_index;
+
+  spin_lock(&g_memfs_lock);
+  if (memfs_path_parent_locked(cwd_inode, path, &parent, leaf) != 0 ||
+      leaf[0] == '\0') {
+    spin_unlock(&g_memfs_lock);
+    return -1;
+  }
+  inode_index = memfs_create_inode_locked(parent, leaf, MEMFS_TYPE_DIR);
+  spin_unlock(&g_memfs_lock);
+  return inode_index >= 0 ? 0 : -1;
+}
+
+int memfs_unlink_at(int cwd_inode, const char *path) {
+  int inode_index;
+  int parent;
+
+  spin_lock(&g_memfs_lock);
+  inode_index = memfs_resolve_path_locked(cwd_inode, path);
+  if (inode_index <= 0 || !g_memfs_inodes[inode_index].used ||
+      g_memfs_inodes[inode_index].type != MEMFS_TYPE_FILE) {
+    spin_unlock(&g_memfs_lock);
+    return -1;
+  }
+
+  parent = g_memfs_inodes[inode_index].parent;
+  if (parent < 0 || memfs_remove_child_locked(parent, inode_index) != 0) {
+    spin_unlock(&g_memfs_lock);
+    return -1;
+  }
+
+  if (g_memfs_inodes[inode_index].data != NULL) {
+    kfree(g_memfs_inodes[inode_index].data);
+  }
+  memfs_inode_reset(&g_memfs_inodes[inode_index]);
+  spin_unlock(&g_memfs_lock);
+  return 0;
+}
+
