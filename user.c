@@ -531,3 +531,266 @@ static void start_benchmark_first_flow(void) {
   start_benchmark_tasks();
 }
 
+static void start_legacy_interactive_flow(void) {
+  arm_demo_timers();
+  start_legacy_interactive_tasks();
+}
+
+#ifdef CONFIG_RVV
+static void hpc_smoke_kernel(int worker_id, int begin, int end, void *arg) {
+  struct hpc_smoke_state *state = (struct hpc_smoke_state *)arg;
+
+  if (state == NULL) {
+    return;
+  }
+
+  for (int i = begin; i < end; i++) {
+    state->touched[i] = (uint32_t)(i + 1);
+  }
+  __sync_fetch_and_add(&state->chunks_completed, 1U);
+
+  if (worker_id >= 0 && worker_id < HPC_SMOKE_WORKERS &&
+      state->worker_seen[worker_id] == 0U) {
+    state->worker_seen[worker_id] = 1U;
+    __sync_fetch_and_add(&state->participating_workers, 1U);
+  }
+}
+
+static void hpc_smoke_reset(struct hpc_smoke_state *state) {
+  if (state == NULL) {
+    return;
+  }
+
+  for (int i = 0; i < HPC_SMOKE_LENGTH; i++) {
+    state->touched[i] = 0U;
+  }
+  for (int i = 0; i < HPC_SMOKE_WORKERS; i++) {
+    state->worker_seen[i] = 0U;
+  }
+  state->chunks_completed = 0U;
+  state->participating_workers = 0U;
+}
+
+static void hpc_smoke_validate_or_panic(const struct hpc_smoke_state *state) {
+  int expected_chunks;
+
+  if (state == NULL) {
+    user_fail("hpc smoke state null");
+  }
+
+  for (int i = 0; i < HPC_SMOKE_LENGTH; i++) {
+    if (state->touched[i] != (uint32_t)(i + 1)) {
+      user_fail("hpc smoke validation failed");
+    }
+  }
+
+  expected_chunks = (HPC_SMOKE_LENGTH + HPC_SMOKE_GRAIN - 1) / HPC_SMOKE_GRAIN;
+  if ((int)state->chunks_completed != expected_chunks) {
+    user_fail("hpc smoke chunk accounting failed");
+  }
+}
+
+static void hpc_vecadd_prepare_inputs(void) {
+  for (int i = 0; i < HPC_VECADD_LENGTH; i++) {
+    g_hpc_vecadd_a[i] = i * 3 + 1;
+    g_hpc_vecadd_b[i] = i * 5 + 7;
+    g_hpc_vecadd_scalar_out[i] = 0;
+    g_hpc_vecadd_rvv_out[i] = 0;
+    g_hpc_vecadd_parallel_out[i] = 0;
+  }
+}
+
+static void hpc_saxpy_prepare_inputs(void) {
+  for (int i = 0; i < HPC_SAXPY_LENGTH; i++) {
+    g_hpc_saxpy_x[i] = (i % 29) - 14;
+    g_hpc_saxpy_y[i] = i * 2 + 3;
+    g_hpc_saxpy_scalar_out[i] = 0;
+    g_hpc_saxpy_rvv_out[i] = 0;
+    g_hpc_saxpy_parallel_out[i] = 0;
+  }
+}
+
+static void hpc_stencil_prepare_inputs(void) {
+  for (int i = 0; i < HPC_STENCIL_LENGTH; i++) {
+    g_hpc_stencil_in[i] = (i % 31) - 15;
+    g_hpc_stencil_scalar_out[i] = 0;
+    g_hpc_stencil_rvv_out[i] = 0;
+    g_hpc_stencil_parallel_out[i] = 0;
+  }
+}
+
+static void hpc_dot_prepare_inputs(void) {
+  for (int i = 0; i < HPC_DOT_LENGTH; i++) {
+    g_hpc_dot_a[i] = (i % 19) - 9;
+    g_hpc_dot_b[i] = (i % 23) - 11;
+  }
+  for (int i = 0; i < HPC_SMOKE_WORKERS; i++) {
+    g_hpc_dot_partials[i] = 0;
+  }
+}
+
+static void hpc_matvec_prepare_inputs(void) {
+  for (int row = 0; row < HPC_MATVEC_ROWS; row++) {
+    g_hpc_matvec_scalar_out[row] = 0;
+    g_hpc_matvec_rvv_out[row] = 0;
+    g_hpc_matvec_parallel_out[row] = 0;
+    for (int col = 0; col < HPC_MATVEC_COLS; col++) {
+      g_hpc_matvec_matrix[row * HPC_MATVEC_COLS + col] =
+          ((row * 7 + col * 3) % 17) - 8;
+    }
+  }
+
+  for (int col = 0; col < HPC_MATVEC_COLS; col++) {
+    g_hpc_matvec_x[col] = ((col * 5) % 19) - 9;
+  }
+}
+
+static void vecadd_scalar_kernel_range(int worker_id, int begin, int end,
+                                       void *arg) {
+  struct hpc_vecadd_job *job = (struct hpc_vecadd_job *)arg;
+
+  (void)worker_id;
+  if (job == NULL) {
+    return;
+  }
+
+  for (int i = begin; i < end; i++) {
+    job->dst[i] = job->lhs[i] + job->rhs[i];
+  }
+}
+
+static void saxpy_scalar_kernel_range(int worker_id, int begin, int end,
+                                      void *arg) {
+  struct hpc_saxpy_job *job = (struct hpc_saxpy_job *)arg;
+
+  (void)worker_id;
+  if (job == NULL) {
+    return;
+  }
+
+  for (int i = begin; i < end; i++) {
+    job->dst[i] = job->alpha * job->x[i] + job->y[i];
+  }
+}
+
+static void stencil_scalar_kernel_range(int worker_id, int begin, int end,
+                                        void *arg) {
+  struct hpc_stencil_job *job = (struct hpc_stencil_job *)arg;
+  int index = begin;
+  int limit = end;
+
+  (void)worker_id;
+  if (job == NULL) {
+    return;
+  }
+
+  if (index == 0) {
+    job->dst[0] = job->src[0];
+    index = 1;
+  }
+  if (limit == HPC_STENCIL_LENGTH) {
+    job->dst[HPC_STENCIL_LENGTH - 1] = job->src[HPC_STENCIL_LENGTH - 1];
+    limit = HPC_STENCIL_LENGTH - 1;
+  }
+
+  for (int i = index; i < limit; i++) {
+    job->dst[i] = job->src[i - 1] + job->src[i] + job->src[i + 1];
+  }
+}
+
+static void hpc_validate_i32_array_or_panic(const int *actual,
+                                            const int *expected, int length,
+                                            const char *message) {
+  if (actual == NULL || expected == NULL) {
+    user_fail(message);
+  }
+
+  for (int i = 0; i < length; i++) {
+    if (actual[i] != expected[i]) {
+      user_fail(message);
+    }
+  }
+}
+
+static int dot_scalar_kernel_range(int worker_id, int begin, int end,
+                                   void *arg) {
+  struct hpc_dot_job *job = (struct hpc_dot_job *)arg;
+  int sum = 0;
+
+  (void)worker_id;
+  if (job == NULL) {
+    return 0;
+  }
+
+  for (int i = begin; i < end; i++) {
+    sum += job->lhs[i] * job->rhs[i];
+  }
+
+  return sum;
+}
+
+static int dot_scalar_run(struct hpc_dot_job *job) {
+  return dot_scalar_kernel_range(-1, 0, HPC_DOT_LENGTH, (void *)job);
+}
+
+static void matvec_scalar_kernel_range(int worker_id, int begin, int end,
+                                       void *arg) {
+  struct hpc_matvec_job *job = (struct hpc_matvec_job *)arg;
+
+  (void)worker_id;
+  if (job == NULL) {
+    return;
+  }
+
+  for (int row = begin; row < end; row++) {
+    const int *row_ptr = job->matrix + row * job->cols;
+    int sum = 0;
+
+    for (int col = 0; col < job->cols; col++) {
+      sum += row_ptr[col] * job->vec[col];
+    }
+    job->dst[row] = sum;
+  }
+}
+
+static void dot_partial_kernel(int worker_id, int begin, int end, void *arg) {
+  struct hpc_dot_job *job = (struct hpc_dot_job *)arg;
+  int partial;
+
+  if (job == NULL || job->partials == NULL) {
+    return;
+  }
+
+  if (worker_id < 0 || worker_id >= HPC_SMOKE_WORKERS) {
+    return;
+  }
+
+#ifdef CONFIG_RVV
+  partial = dot_rvv_kernel_range(worker_id, begin, end, arg);
+#else
+  partial = dot_scalar_kernel_range(worker_id, begin, end, arg);
+#endif
+  job->partials[worker_id] += partial;
+}
+
+static void hpc_dot_validate_or_panic(int actual, int expected,
+                                      const char *variant) {
+  if (actual != expected) {
+    (void)variant;
+    user_fail("dot validation failed");
+  }
+}
+
+static void hpc_emit_kernel_result(const char *kernel, const char *variant,
+                                   uint64_t cycles,
+                                   const struct hpc_stats *stats) {
+  if (stats == NULL) {
+    return;
+  }
+
+  user_emit_benchmark_contract_line(
+      kernel, variant, cycles, stats->total_context_switches,
+      stats->total_vector_saves, stats->total_vector_restores,
+      stats->scheduler_cycles, "ok");
+}
+
