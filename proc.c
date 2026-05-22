@@ -1,0 +1,302 @@
+#include "os.h"
+
+struct proc_fd {
+  int type;
+  int inode_index;
+  int offset;
+  int flags;
+};
+
+struct proc_entry {
+  int used;
+  int pid;
+  int ppid;
+  int task_index;
+  int exit_status;
+  int kill_pending;
+  int wait_target_pid;
+  int wait_result_pid;
+  int wait_result_status;
+  int cwd_inode;
+  void *image_allocation;
+  int argc;
+  char argv[PROC_ARG_BYTES];
+  int argv_offsets[PROC_MAX_ARGS];
+  char name[PROC_NAME_MAX];
+  struct proc_fd fds[PROC_MAX_FDS];
+};
+
+static struct proc_entry g_procs[MAX_TASKS];
+static int g_task_to_proc[MAX_TASKS];
+static int g_next_pid = 1;
+
+static void proc_zero(void *ptr, size_t size) {
+  uint8_t *bytes = (uint8_t *)ptr;
+
+  for (size_t i = 0; i < size; i++) {
+    bytes[i] = 0;
+  }
+}
+
+static void proc_copy_name(char *dst, const char *src) {
+  int i = 0;
+
+  if (dst == NULL) {
+    return;
+  }
+  if (src == NULL) {
+    dst[0] = '\0';
+    return;
+  }
+  while (src[i] != '\0' && i < PROC_NAME_MAX - 1) {
+    dst[i] = src[i];
+    i++;
+  }
+  dst[i] = '\0';
+}
+
+static int proc_str_len(const char *s) {
+  int len = 0;
+
+  if (s == NULL) {
+    return 0;
+  }
+  while (s[len] != '\0') {
+    len++;
+  }
+  return len;
+}
+
+static uint32_t proc_min_u32(uint32_t lhs, uint32_t rhs) {
+  return lhs < rhs ? lhs : rhs;
+}
+
+static int proc_program_flags_from_image_flags(uint16_t image_flags) {
+  uint32_t task_flags = 0U;
+
+  if ((image_flags & PROG_IMAGE_FLAG_VECTOR) != 0U) {
+    task_flags |= TASK_FLAG_VECTOR;
+  }
+  if ((image_flags & PROG_IMAGE_FLAG_COMPUTE_BOUND) != 0U) {
+    task_flags |= TASK_FLAG_COMPUTE_BOUND;
+  }
+  if ((image_flags & PROG_IMAGE_FLAG_MEMORY_BOUND) != 0U) {
+    task_flags |= TASK_FLAG_MEMORY_BOUND;
+  }
+
+  return (int)task_flags;
+}
+
+static int proc_validate_program_image(const struct prog_image_header *header,
+                                       uint32_t file_size) {
+  if (header == NULL) {
+    return -1;
+  }
+  if (header->magic != PROG_IMAGE_MAGIC ||
+      header->version != PROG_IMAGE_VERSION) {
+    return -1;
+  }
+  if (header->image_size == 0U || header->memory_size < header->image_size) {
+    return -1;
+  }
+  if (sizeof(*header) + header->image_size > file_size ||
+      header->entry_offset >= header->image_size) {
+    return -1;
+  }
+  return 0;
+}
+
+static int proc_is_shell_name(const char *name) {
+  return name != NULL && name[0] == 's' && name[1] == 'h' &&
+         name[2] == 'e' && name[3] == 'l' && name[4] == 'l' &&
+         name[5] == '\0';
+}
+
+static int proc_alloc_pid(void) {
+  int pid = g_next_pid++;
+
+  if (pid <= 0) {
+    g_next_pid = 2;
+    pid = 1;
+  }
+  return pid;
+}
+
+static int proc_find_free_index(void) {
+  for (int i = 0; i < MAX_TASKS; i++) {
+    if (!g_procs[i].used) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+static int proc_find_index_by_pid(int pid) {
+  for (int i = 0; i < MAX_TASKS; i++) {
+    if (g_procs[i].used && g_procs[i].pid == pid) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+static int proc_index_for_task(int task_index) {
+  if (task_index < 0 || task_index >= MAX_TASKS) {
+    return -1;
+  }
+  return g_task_to_proc[task_index];
+}
+
+static int proc_index_for_current(void) {
+  return proc_index_for_task(sched_current_task_index());
+}
+
+static void proc_init_stdio(struct proc_entry *proc, uint32_t flags) {
+  if (proc == NULL) {
+    return;
+  }
+
+  proc->fds[0].type =
+      (flags & TASK_FLAG_FOREGROUND) != 0U ? PROC_FD_STDIN : PROC_FD_NONE;
+  proc->fds[1].type = PROC_FD_STDOUT;
+  proc->fds[2].type = PROC_FD_STDERR;
+}
+
+static int proc_copy_argv(struct proc_entry *proc, int argc,
+                          const char *const argv[]) {
+  int write_pos = 0;
+
+  if (proc == NULL || argc < 0) {
+    return -1;
+  }
+
+  proc->argc = 0;
+  for (int i = 0; i < PROC_MAX_ARGS; i++) {
+    proc->argv_offsets[i] = -1;
+  }
+
+  if (argc > PROC_MAX_ARGS) {
+    argc = PROC_MAX_ARGS;
+  }
+
+  for (int i = 0; i < argc; i++) {
+    int len;
+
+    if (argv == NULL || argv[i] == NULL) {
+      continue;
+    }
+    len = proc_str_len(argv[i]) + 1;
+    if (write_pos + len > PROC_ARG_BYTES) {
+      return -1;
+    }
+    proc->argv_offsets[proc->argc] = write_pos;
+    for (int j = 0; j < len; j++) {
+      proc->argv[write_pos + j] = argv[i][j];
+    }
+    write_pos += len;
+    proc->argc++;
+  }
+
+  return 0;
+}
+
+static void proc_close_all_fds(struct proc_entry *proc) {
+  if (proc == NULL) {
+    return;
+  }
+  for (int fd = 0; fd < PROC_MAX_FDS; fd++) {
+    proc_zero(&proc->fds[fd], sizeof(proc->fds[fd]));
+  }
+}
+
+static void proc_release_slot(int proc_index, int reap_task_slot) {
+  int task_index;
+
+  if (proc_index < 0 || proc_index >= MAX_TASKS || !g_procs[proc_index].used) {
+    return;
+  }
+
+  task_index = g_procs[proc_index].task_index;
+  proc_close_all_fds(&g_procs[proc_index]);
+  if (g_procs[proc_index].image_allocation != NULL) {
+    kfree(g_procs[proc_index].image_allocation);
+    g_procs[proc_index].image_allocation = NULL;
+  }
+  proc_zero(&g_procs[proc_index], sizeof(g_procs[proc_index]));
+  if (task_index >= 0 && task_index < MAX_TASKS) {
+    g_task_to_proc[task_index] = -1;
+    if (reap_task_slot && sched_task_state(task_index) != PROC_STATE_UNUSED) {
+      (void)sched_reap_task(task_index);
+    }
+  }
+}
+
+static int proc_reap_zombie_index(int proc_index, int *status) {
+  int pid;
+
+  if (proc_index < 0 || proc_index >= MAX_TASKS || !g_procs[proc_index].used) {
+    return -1;
+  }
+  if (sched_task_state(g_procs[proc_index].task_index) != PROC_STATE_ZOMBIE) {
+    return -1;
+  }
+
+  pid = g_procs[proc_index].pid;
+  if (status != NULL) {
+    *status = g_procs[proc_index].exit_status;
+  }
+  proc_release_slot(proc_index, 1);
+  return pid;
+}
+
+static int proc_waitpid_block_current(int proc_index, int target_pid) {
+  int task_index;
+
+  if (proc_index < 0 || proc_index >= MAX_TASKS || !g_procs[proc_index].used) {
+    return -1;
+  }
+
+  task_index = g_procs[proc_index].task_index;
+  g_procs[proc_index].wait_target_pid = target_pid;
+  g_procs[proc_index].wait_result_pid = 0;
+  g_procs[proc_index].wait_result_status = 0;
+  if (sched_set_task_state(task_index, PROC_STATE_BLOCKED) != 0) {
+    g_procs[proc_index].wait_target_pid = 0;
+    return -1;
+  }
+
+  // schedule() 不会返回到当前这条内核调用链；被唤醒后会从同一条 ecall
+  // 重新陷入，再次进入 waitpid() 并完成实际回收。
+  schedule();
+  panic("waitpid block resumed unexpectedly");
+  return -1;
+}
+
+static void proc_notify_waiter_on_exit(int child_pid, int parent_pid,
+                                       int exit_status) {
+  int parent_index = proc_find_index_by_pid(parent_pid);
+
+  if (parent_index < 0 || !g_procs[parent_index].used) {
+    return;
+  }
+
+  if (g_procs[parent_index].wait_target_pid == -1 ||
+      g_procs[parent_index].wait_target_pid == child_pid) {
+    g_procs[parent_index].wait_result_pid = child_pid;
+    g_procs[parent_index].wait_result_status = exit_status;
+    g_procs[parent_index].wait_target_pid = 0;
+    if (sched_task_state(g_procs[parent_index].task_index) ==
+        PROC_STATE_BLOCKED) {
+      (void)sched_wake_task(g_procs[parent_index].task_index);
+    }
+  }
+}
+
+static void proc_reparent_children(int from_pid, int to_pid) {
+  for (int i = 0; i < MAX_TASKS; i++) {
+    if (g_procs[i].used && g_procs[i].ppid == from_pid) {
+      g_procs[i].ppid = to_pid;
+    }
+  }
+}
+
