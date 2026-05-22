@@ -10,19 +10,53 @@
 #define TASK_HIGH_DELAY 220
 #define TASK_REPORT_INTERVAL 16U
 #define TASK_CMD_PRIORITY 8U
+#define RVV_TEST_PRIORITY 3U
+#define RVV_TEST_DELAY 64
+#define RVV_TEST_ITERATIONS 32U
+#define RVV_TEST_VECTOR_LANES 4U
+#define RVV_TEST_ROUNDS_PER_ITERATION 8U
+#define HPC_WORKER_PRIORITY TASK_HIGH_PRIORITY
+#define HPC_LAUNCHER_PRIORITY TASK_MID_PRIORITY
+
+#if PLATFORM_ACTIVE_HARTS >= 8
+#define HPC_SMOKE_WORKERS 7
+#elif PLATFORM_ACTIVE_HARTS > 1
+#define HPC_SMOKE_WORKERS (PLATFORM_ACTIVE_HARTS - 1)
+#else
+#define HPC_SMOKE_WORKERS 1
+#endif
 
 #ifndef TASK_PROFILE_NAME
 #define TASK_PROFILE_NAME "unknown"
+#endif
+
+#ifndef TASK_BENCH_WARMUP
+#define TASK_BENCH_WARMUP 1
+#endif
+
+#ifndef TASK_BENCH_SAMPLES
+#define TASK_BENCH_SAMPLES 5
 #endif
 
 #ifndef TASK_USER_MODE
 #define TASK_USER_MODE "benchmark"
 #endif
 
+#ifndef TASK_SCHED_POLICY_NAME
+#define TASK_SCHED_POLICY_NAME "baseline"
+#endif
+
 enum user_mode {
   USER_MODE_BENCHMARK = 0,
   USER_MODE_LEGACY_INTERACTIVE = 1,
+  USER_MODE_HPC_SMOKE = 2,
+  USER_MODE_SCHED_COMPARE = 3,
 };
+
+#define SCHED_COMPARE_VECTOR_TASKS 9
+#define SCHED_COMPARE_SCALAR_TASKS 3
+#define SCHED_COMPARE_PHASES 2
+#define SCHED_COMPARE_MAX_TASKS 16
 
 struct alarm_spec {
   const char *message;
@@ -41,6 +75,245 @@ static struct alarm_spec g_alarm_oneshot_7 = {
 static void task_l1_a(void);
 static void task_l2_a(void);
 static void task_l4_a(void);
+#ifdef CONFIG_RVV
+static void task_rvv_a(void);
+static void task_rvv_b(void);
+static void task_rvv_c(void);
+static void task_rvv_d(void);
+static void task_rvv_e(void);
+static void task_rvv_f(void);
+static void task_rvv_g(void);
+static void task_rvv_h(void);
+static void task_rvv_i(void);
+static void task_rvv_reporter(void);
+static void task_hpc_worker_0(void);
+static void task_hpc_worker_1(void);
+static void task_hpc_worker_2(void);
+static void task_hpc_worker_3(void);
+static void task_hpc_worker_4(void);
+static void task_hpc_worker_5(void);
+static void task_hpc_worker_6(void);
+static void task_hpc_worker_7(void);
+static void task_hpc_launcher(void);
+#endif
+
+#define HPC_SMOKE_LENGTH 1024
+#define HPC_SMOKE_GRAIN 128
+#define HPC_VECADD_LENGTH 4096
+#define HPC_VECADD_GRAIN 256
+#define HPC_SAXPY_LENGTH 4096
+#define HPC_SAXPY_GRAIN 256
+#define HPC_SAXPY_ALPHA 7
+#define HPC_STENCIL_LENGTH 4096
+#define HPC_STENCIL_GRAIN 256
+#define HPC_DOT_LENGTH 4096
+#define HPC_DOT_GRAIN 512
+#define HPC_MATVEC_ROWS 256
+#define HPC_MATVEC_COLS 512
+#define HPC_MATVEC_GRAIN 16
+
+struct hpc_vecadd_job {
+  int *dst;
+  const int *lhs;
+  const int *rhs;
+};
+
+struct hpc_saxpy_job {
+  int *dst;
+  const int *x;
+  const int *y;
+  int alpha;
+};
+
+struct hpc_stencil_job {
+  int *dst;
+  const int *src;
+};
+
+struct hpc_dot_job {
+  const int *lhs;
+  const int *rhs;
+  int *partials;
+};
+
+struct hpc_matvec_job {
+  int *dst;
+  const int *matrix;
+  const int *vec;
+  int cols;
+};
+
+#ifdef CONFIG_RVV
+extern void vecadd_rvv_kernel_range(int worker_id, int begin, int end,
+                                    void *arg);
+extern void saxpy_rvv_kernel_range(int worker_id, int begin, int end,
+                                   void *arg);
+extern void stencil_rvv_kernel_range(int worker_id, int begin, int end,
+                                     void *arg);
+extern int dot_rvv_kernel_range(int worker_id, int begin, int end, void *arg);
+extern void matvec_rvv_kernel_range(int worker_id, int begin, int end,
+                                    void *arg);
+extern reg_t rvv_probe_expected_lane1(int fill_value);
+extern reg_t rvv_probe_expected_lane2(int fill_value);
+extern reg_t rvv_probe_expected_lane3(int fill_value);
+extern void rvv_probe_seed_registers(int fill_value);
+extern int rvv_probe_validate_registers(int fill_value);
+struct hpc_smoke_state {
+  volatile uint32_t touched[HPC_SMOKE_LENGTH];
+  volatile uint32_t chunks_completed;
+  volatile uint32_t participating_workers;
+  volatile uint32_t worker_seen[HPC_SMOKE_WORKERS];
+};
+
+static struct hpc_smoke_state g_hpc_smoke_state;
+static int g_hpc_vecadd_a[HPC_VECADD_LENGTH];
+static int g_hpc_vecadd_b[HPC_VECADD_LENGTH];
+static int g_hpc_vecadd_scalar_out[HPC_VECADD_LENGTH];
+static int g_hpc_vecadd_rvv_out[HPC_VECADD_LENGTH];
+static int g_hpc_vecadd_parallel_out[HPC_VECADD_LENGTH];
+static int g_hpc_saxpy_x[HPC_SAXPY_LENGTH];
+static int g_hpc_saxpy_y[HPC_SAXPY_LENGTH];
+static int g_hpc_saxpy_scalar_out[HPC_SAXPY_LENGTH];
+static int g_hpc_saxpy_rvv_out[HPC_SAXPY_LENGTH];
+static int g_hpc_saxpy_parallel_out[HPC_SAXPY_LENGTH];
+static int g_hpc_stencil_in[HPC_STENCIL_LENGTH];
+static int g_hpc_stencil_scalar_out[HPC_STENCIL_LENGTH];
+static int g_hpc_stencil_rvv_out[HPC_STENCIL_LENGTH];
+static int g_hpc_stencil_parallel_out[HPC_STENCIL_LENGTH];
+static int g_hpc_dot_a[HPC_DOT_LENGTH];
+static int g_hpc_dot_b[HPC_DOT_LENGTH];
+static int g_hpc_dot_partials[HPC_SMOKE_WORKERS];
+static int g_hpc_matvec_matrix[HPC_MATVEC_ROWS * HPC_MATVEC_COLS];
+static int g_hpc_matvec_x[HPC_MATVEC_COLS];
+static int g_hpc_matvec_scalar_out[HPC_MATVEC_ROWS];
+static int g_hpc_matvec_rvv_out[HPC_MATVEC_ROWS];
+static int g_hpc_matvec_parallel_out[HPC_MATVEC_ROWS];
+static struct hpc_vecadd_job g_hpc_vecadd_scalar_job;
+static struct hpc_saxpy_job g_hpc_saxpy_scalar_job;
+static struct hpc_stencil_job g_hpc_stencil_scalar_job;
+static struct hpc_dot_job g_hpc_dot_job;
+static struct hpc_matvec_job g_hpc_matvec_scalar_job;
+static struct bench_series_result g_hpc_vecadd_scalar_series;
+static struct bench_series_result g_hpc_saxpy_scalar_series;
+static struct bench_series_result g_hpc_stencil_scalar_series;
+static struct bench_series_result g_hpc_dot_scalar_series;
+static struct bench_series_result g_hpc_matvec_scalar_series;
+static uint64_t g_hpc_vecadd_scalar_cycles;
+static uint64_t g_hpc_saxpy_scalar_cycles;
+static uint64_t g_hpc_stencil_scalar_cycles;
+static uint64_t g_hpc_dot_scalar_cycles;
+static uint64_t g_hpc_matvec_scalar_cycles;
+static int g_hpc_dot_scalar_result;
+#ifdef CONFIG_RVV
+static struct hpc_vecadd_job g_hpc_vecadd_rvv_job;
+static struct hpc_vecadd_job g_hpc_vecadd_parallel_job;
+static struct hpc_saxpy_job g_hpc_saxpy_rvv_job;
+static struct hpc_saxpy_job g_hpc_saxpy_parallel_job;
+static struct hpc_stencil_job g_hpc_stencil_rvv_job;
+static struct hpc_stencil_job g_hpc_stencil_parallel_job;
+static struct hpc_matvec_job g_hpc_matvec_rvv_job;
+static struct hpc_matvec_job g_hpc_matvec_parallel_job;
+static struct bench_series_result g_hpc_vecadd_rvv_series;
+static struct bench_series_result g_hpc_vecadd_parallel_series;
+static struct bench_series_result g_hpc_saxpy_rvv_series;
+static struct bench_series_result g_hpc_saxpy_parallel_series;
+static struct bench_series_result g_hpc_stencil_rvv_series;
+static struct bench_series_result g_hpc_stencil_parallel_series;
+static struct bench_series_result g_hpc_dot_rvv_series;
+static struct bench_series_result g_hpc_dot_parallel_series;
+static struct bench_series_result g_hpc_matvec_rvv_series;
+static struct bench_series_result g_hpc_matvec_parallel_series;
+static uint64_t g_hpc_vecadd_rvv_cycles;
+static uint64_t g_hpc_vecadd_parallel_cycles;
+static uint64_t g_hpc_saxpy_rvv_cycles;
+static uint64_t g_hpc_saxpy_parallel_cycles;
+static uint64_t g_hpc_stencil_rvv_cycles;
+static uint64_t g_hpc_stencil_parallel_cycles;
+static uint64_t g_hpc_dot_rvv_cycles;
+static uint64_t g_hpc_dot_parallel_cycles;
+static uint64_t g_hpc_matvec_rvv_cycles;
+static uint64_t g_hpc_matvec_parallel_cycles;
+static int g_hpc_dot_rvv_result;
+static int g_hpc_dot_parallel_result;
+#endif
+
+struct rvv_probe_state {
+  const char *name;
+  int expected_lane0;
+  volatile uint32_t iterations_done;
+  volatile uint32_t failures;
+};
+
+static struct rvv_probe_state g_rvv_probe_a = {"RVV-A", 11, 0U, 0U};
+static struct rvv_probe_state g_rvv_probe_b = {"RVV-B", 13, 0U, 0U};
+static struct rvv_probe_state g_rvv_probe_c = {"RVV-C", 17, 0U, 0U};
+static struct rvv_probe_state g_rvv_probe_d = {"RVV-D", 19, 0U, 0U};
+static struct rvv_probe_state g_rvv_probe_e = {"RVV-E", 23, 0U, 0U};
+static struct rvv_probe_state g_rvv_probe_f = {"RVV-F", 29, 0U, 0U};
+static struct rvv_probe_state g_rvv_probe_g = {"RVV-G", 31, 0U, 0U};
+static struct rvv_probe_state g_rvv_probe_h = {"RVV-H", 37, 0U, 0U};
+static struct rvv_probe_state g_rvv_probe_i = {"RVV-I", 41, 0U, 0U};
+static volatile uint32_t g_rvv_report_emitted = 0U;
+
+struct sched_compare_phase_result {
+  const char *policy_name;
+  uint32_t total_failures;
+  struct hpc_stats stats;
+  uint32_t task_count;
+  struct hpc_task_stats task_stats[SCHED_COMPARE_MAX_TASKS];
+};
+
+struct sched_compare_phase_state {
+  volatile uint32_t start_generation;
+  volatile uint32_t completed_tasks;
+  volatile uint32_t total_failures;
+  volatile uint32_t running;
+  volatile uint32_t done;
+  enum sched_policy policy;
+  struct sched_compare_phase_result result;
+};
+
+static void sched_compare_result_copy(
+    struct sched_compare_phase_result *dst,
+    const struct sched_compare_phase_result *src) {
+  if (dst == NULL || src == NULL) {
+    return;
+  }
+
+  dst->policy_name = src->policy_name;
+  dst->total_failures = src->total_failures;
+  dst->stats = src->stats;
+  dst->task_count = src->task_count;
+  for (uint32_t i = 0; i < src->task_count && i < SCHED_COMPARE_MAX_TASKS; i++) {
+    dst->task_stats[i] = src->task_stats[i];
+  }
+}
+
+struct sched_compare_task_state {
+  const char *name;
+  int fill_value;
+  volatile uint32_t completed_generation;
+};
+
+static struct rvv_probe_state *const g_rvv_probes[] = {
+    &g_rvv_probe_a, &g_rvv_probe_b, &g_rvv_probe_c, &g_rvv_probe_d,
+    &g_rvv_probe_e, &g_rvv_probe_f, &g_rvv_probe_g, &g_rvv_probe_h,
+    &g_rvv_probe_i,
+};
+
+static struct sched_compare_phase_state g_sched_compare_phase;
+static struct sched_compare_task_state g_sched_compare_tasks[] = {
+    {"CMP-RVV-A", 11, 0U},
+    {"CMP-RVV-B", 13, 0U},
+    {"CMP-RVV-C", 17, 0U},
+    {"CMP-RVV-D", 19, 0U},
+    {"CMP-RVV-E", 23, 0U},
+    {"CMP-RVV-F", 29, 0U},
+    {"CMP-RVV-G", 31, 0U},
+    {"CMP-RVV-H", 37, 0U},
+    {"CMP-RVV-I", 41, 0U},
+};
+#endif
 
 static const char *rvv_status(void) {
 #ifdef CONFIG_RVV
@@ -51,27 +324,70 @@ static const char *rvv_status(void) {
 }
 
 static const char *user_mode_name(enum user_mode mode) {
-  return (mode == USER_MODE_LEGACY_INTERACTIVE) ? "interactive"
-                                                 : "benchmark";
+  if (mode == USER_MODE_LEGACY_INTERACTIVE) {
+    return "interactive";
+  }
+  if (mode == USER_MODE_HPC_SMOKE) {
+    return "hpc-bench";
+  }
+  if (mode == USER_MODE_SCHED_COMPARE) {
+    return "sched-compare";
+  }
+  return "benchmark";
+}
+
+static enum sched_policy select_sched_policy(void) {
+  if (TASK_SCHED_POLICY_NAME[0] == 'v') {
+    return SCHED_POLICY_VECTOR_AWARE;
+  }
+
+  return SCHED_POLICY_BASELINE;
+}
+
+static const char *selected_sched_policy_name(void) {
+  return sched_policy_name(select_sched_policy());
 }
 
 static int is_legacy_user_mode(void) {
   return TASK_USER_MODE[0] == 'l' || TASK_USER_MODE[0] == 'i';
 }
 
+static int is_hpc_user_mode(void) { return TASK_USER_MODE[0] == 'h'; }
+
+static int is_sched_compare_user_mode(void) {
+  return TASK_USER_MODE[0] == 's';
+}
+
 static enum user_mode select_user_mode(void) {
   if (is_legacy_user_mode()) {
     return USER_MODE_LEGACY_INTERACTIVE;
+  }
+  if (is_hpc_user_mode()) {
+    return USER_MODE_HPC_SMOKE;
+  }
+  if (is_sched_compare_user_mode()) {
+    return USER_MODE_SCHED_COMPARE;
   }
 
   return USER_MODE_BENCHMARK;
 }
 
 static void emit_ready_banner(enum user_mode mode) {
-  kprintf("firstos-rvv ready profile=%s harts=%d rvv=%s mode=%s\n",
+  kprintf("firstos-rvv ready profile=%s harts=%d rvv=%s mode=%s policy=%s\n",
           TASK_PROFILE_NAME, (int)PLATFORM_ACTIVE_HARTS, rvv_status(),
-          user_mode_name(mode));
+          user_mode_name(mode), selected_sched_policy_name());
 }
+
+// 用户任务不能直接调用内核 panic；一旦 benchmark 自检失败，在用户态打印
+// 失败原因后停在原地，避免再执行 supervisor-only CSR 路径。
+#ifdef CONFIG_RVV
+__attribute__((noreturn)) static void user_fail(const char *message) {
+  printf("user-fail: %s\n", message != NULL ? message : "unknown");
+  while (1) {
+    task_delay(TASK_REPORT_INTERVAL);
+  }
+}
+#endif
 
 // 创建任务失败时直接 panic，避免实验继续运行在不完整任务集上。
 static void create_task_or_panic(task_entry_t entry, uint32_t priority,
@@ -179,12 +495,30 @@ static void start_benchmark_tasks(void) {
   create_task_or_panic(task_l1_a, TASK_LOW_PRIORITY, 0U);
   create_task_or_panic(task_l2_a, TASK_MID_PRIORITY, 0U);
   create_task_or_panic(task_l4_a, TASK_HIGH_PRIORITY, 0U);
+#ifdef CONFIG_RVV
+  // 让 RVV 任务数超过可用 hart，强制同一 hart 发生 vector task 轮转；
+  // 否则 corruption 模式下也可能因为任务长期占住各自 hart 而“假通过”。
+  create_task_or_panic(task_rvv_a, RVV_TEST_PRIORITY, TASK_FLAG_VECTOR);
+  create_task_or_panic(task_rvv_b, RVV_TEST_PRIORITY, TASK_FLAG_VECTOR);
+  create_task_or_panic(task_rvv_c, RVV_TEST_PRIORITY, TASK_FLAG_VECTOR);
+  create_task_or_panic(task_rvv_d, RVV_TEST_PRIORITY, TASK_FLAG_VECTOR);
+  create_task_or_panic(task_rvv_e, RVV_TEST_PRIORITY, TASK_FLAG_VECTOR);
+  create_task_or_panic(task_rvv_f, RVV_TEST_PRIORITY, TASK_FLAG_VECTOR);
+  create_task_or_panic(task_rvv_g, RVV_TEST_PRIORITY, TASK_FLAG_VECTOR);
+  create_task_or_panic(task_rvv_h, RVV_TEST_PRIORITY, TASK_FLAG_VECTOR);
+  create_task_or_panic(task_rvv_i, RVV_TEST_PRIORITY, TASK_FLAG_VECTOR);
+  create_task_or_panic(task_rvv_reporter, TASK_HIGH_PRIORITY, 0U);
+#endif
 }
 
 static void start_legacy_interactive_tasks(void) {
   create_task_or_panic(task_cmd, TASK_CMD_PRIORITY, TASK_FLAG_FOREGROUND);
   start_benchmark_tasks();
 }
+
+#ifdef CONFIG_RVV
+static void start_sched_compare_flow(void);
+#endif
 
 static void arm_demo_timers(void) {
   g_alarm_periodic_3.handle = create_alarm_or_panic(&g_alarm_periodic_3);
@@ -197,51 +531,3 @@ static void start_benchmark_first_flow(void) {
   start_benchmark_tasks();
 }
 
-static void start_legacy_interactive_flow(void) {
-  arm_demo_timers();
-  start_legacy_interactive_tasks();
-}
-
-static void start_selected_user_mode(enum user_mode mode) {
-  if (mode == USER_MODE_LEGACY_INTERACTIVE) {
-    start_legacy_interactive_flow();
-    return;
-  }
-
-  start_benchmark_first_flow();
-}
-
-static void emit_mode_armed(enum user_mode mode) {
-  if (mode == USER_MODE_LEGACY_INTERACTIVE) {
-    kprintf("legacy demo armed profile=%s mode=interactive tasks=4 prompt=on\n",
-            TASK_PROFILE_NAME);
-    return;
-  }
-
-  kprintf("benchmark demo armed profile=%s mode=benchmark tasks=3 prompt=off\n",
-          TASK_PROFILE_NAME);
-}
-
-// 低优先级后台任务入口。
-static void task_l1_a(void) {
-  worker_task("L1-A", TASK_LOW_PRIORITY, TASK_LOW_DELAY);
-}
-
-// 中优先级后台任务入口。
-static void task_l2_a(void) {
-  worker_task("L2-A", TASK_MID_PRIORITY, TASK_MID_DELAY);
-}
-
-// 高优先级后台任务入口。
-static void task_l4_a(void) {
-  worker_task("L4-A", TASK_HIGH_PRIORITY, TASK_HIGH_DELAY);
-}
-
-// 实验任务入口，创建软件定时器和前后台任务。
-void os_main(void) {
-  enum user_mode mode = select_user_mode();
-
-  emit_ready_banner(mode);
-  start_selected_user_mode(mode);
-  emit_mode_armed(mode);
-}
