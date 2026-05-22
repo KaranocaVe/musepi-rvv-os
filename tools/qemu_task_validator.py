@@ -27,6 +27,7 @@ POLICY_PREFIX = "policy="
 STATS_PREFIX = "kernel=stats-probe "
 SCHED_COMPARE_PHASE_PREFIX = "sched-compare-phase "
 SCHED_COMPARE_SUMMARY_PREFIX = "sched-compare-summary "
+SHELL_PROMPT = "musepi$ "
 
 
 class ValidationError(RuntimeError):
@@ -41,6 +42,7 @@ class ValidationSummary:
     sched_compare_baseline: Mapping[str, str] | None = None
     sched_compare_vector_aware: Mapping[str, str] | None = None
     sched_compare_summary: Mapping[str, str] | None = None
+    shell_checks: Mapping[str, str] | None = None
 
 
 def summary_has_runtime_progress(summary: ValidationSummary) -> bool:
@@ -294,6 +296,69 @@ def validate_sched_compare_log_text(text: str) -> ValidationSummary:
     )
 
 
+def validate_shell_log_text(text: str) -> ValidationSummary:
+    ready_line = find_last_prefixed_line(text, READY_PREFIX)
+    ready = parse_kv_fields(ready_line, READY_PREFIX)
+
+    require_fields(ready, ("profile", "harts", "rvv", "mode"), "ready")
+    if ready["harts"] != DEFAULT_PROFILE["QEMU_SMP"]:
+        raise ValidationError(f"unexpected harts value: {ready['harts']}")
+    if ready["rvv"] != "on":
+        raise ValidationError(f"unexpected rvv value: {ready['rvv']}")
+    if ready["mode"] != "shell":
+        raise ValidationError(f"unexpected mode value: {ready['mode']}")
+
+    required_snippets = (
+        "MusePi shell ready",
+        SHELL_PROMPT,
+        "wait pid=",
+        "echo",
+        "bench",
+        "hello",
+        "/tmp",
+        "abc",
+        "bench-result ",
+        "wait pid=2 status=0",
+    )
+    for snippet in required_snippets:
+        if snippet not in text:
+            raise ValidationError(f"missing required shell transcript snippet: {snippet!r}")
+
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+
+    if "pwd\n/\n" not in normalized:
+        raise ValidationError("missing root pwd transcript")
+    if "cd .." not in normalized or normalized.count("pwd\n/\n") < 2:
+        raise ValidationError("missing parent-directory traversal transcript")
+    if (
+        "write a hello" not in normalized
+        or "cat a" not in normalized
+        or "hello" not in normalized
+    ):
+        raise ValidationError("missing memfs write/read transcript")
+    if "ls /bin" not in normalized or "echo" not in normalized or "bench" not in normalized:
+        raise ValidationError("missing executable program-file transcript")
+    if "run writefile /demo abc" not in normalized or "run cat /demo" not in normalized:
+        raise ValidationError("missing spawned fd-api memfs transcript")
+    if "run /bin/bench" not in normalized:
+        raise ValidationError("missing path-based program spawn transcript")
+    if "policy=vector-aware" not in normalized:
+        raise ValidationError("missing policy switch transcript")
+    if "kernel=stats-probe " not in normalized:
+        raise ValidationError("missing benchmark/stats contract transcript")
+    if "bench-result " not in normalized:
+        raise ValidationError("missing bench workload completion transcript")
+    if "result=ok" not in normalized:
+        raise ValidationError("missing success contract line")
+
+    return ValidationSummary(
+        ready=ready,
+        policy={},
+        stats={},
+        shell_checks={"result": "ok"},
+    )
+
+
 def run_command(command: list[str], cwd: Path, timeout: int | None = None) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(
@@ -313,8 +378,12 @@ def run_command(command: list[str], cwd: Path, timeout: int | None = None) -> su
 def build_kernel(mode: str) -> str:
     profile = dict(DEFAULT_PROFILE)
 
+    if mode == "benchmark":
+        profile["TASK_USER_MODE"] = "benchmark"
     if mode == "sched-compare":
         profile["TASK_USER_MODE"] = "sched-compare"
+    if mode == "shell":
+        profile["TASK_USER_MODE"] = "shell"
 
     command = ["make", "-C", "task"] + [f"{key}={value}" for key, value in profile.items()]
     result = run_command(command, cwd=ROOT)
@@ -343,6 +412,7 @@ def run_qemu(timeout_seconds: int, mode: str) -> str:
     process = subprocess.Popen(
         command,
         cwd=TASK_DIR,
+        stdin=subprocess.PIPE if mode == "shell" else None,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
@@ -355,6 +425,39 @@ def run_qemu(timeout_seconds: int, mode: str) -> str:
     saw_stats = False
     saw_sched_compare_summary = False
     read_buffer = ""
+    shell_commands = [
+        "pwd\n",
+        "ps\n",
+        "ls /bin\n",
+        "mkdir /tmp\n",
+        "cd /tmp\n",
+        "pwd\n",
+        "touch a\n",
+        "write a hello\n",
+        "cat a\n",
+        "ls\n",
+        "write b world\n",
+        "cat /tmp/b\n",
+        "cd ..\n",
+        "pwd\n",
+        "run echo hello\n",
+        "wait\n",
+        "run /bin/bench\n",
+        "wait\n",
+        "run writefile /demo abc\n",
+        "wait\n",
+        "run cat /demo\n",
+        "wait\n",
+        "run spin 20\n",
+        "kill 5\n",
+        "wait 5\n",
+        "policy vector-aware\n",
+        "stats reset\n",
+        "bench\n",
+        "wait\n",
+    ]
+    shell_command_index = 0
+    shell_prompt_count = 0
 
     try:
         if process.stdout is None:
@@ -376,6 +479,14 @@ def run_qemu(timeout_seconds: int, mode: str) -> str:
                 if not chunk:
                     continue
                 read_buffer += chunk
+                transcript = "".join(lines) + read_buffer
+                if mode == "shell" and saw_ready and process.stdin is not None:
+                    prompt_count = transcript.count(SHELL_PROMPT)
+                    while shell_command_index < len(shell_commands) and prompt_count > shell_prompt_count:
+                        process.stdin.write(shell_commands[shell_command_index])
+                        process.stdin.flush()
+                        shell_command_index += 1
+                        shell_prompt_count += 1
                 while True:
                     newline_index = read_buffer.find("\n")
                     if newline_index < 0:
@@ -400,6 +511,21 @@ def run_qemu(timeout_seconds: int, mode: str) -> str:
                                 process.kill()
                                 process.wait(timeout=2)
                             return "".join(lines)
+                    elif mode == "shell":
+                        current_text = "".join(lines) + read_buffer
+                        if (
+                            shell_command_index >= len(shell_commands)
+                            and "wait pid=2 status=0" in current_text
+                            and "bench-result " in current_text
+                        ):
+                            validate_shell_log_text(current_text)
+                            process.terminate()
+                            try:
+                                process.wait(timeout=2)
+                            except subprocess.TimeoutExpired:
+                                process.kill()
+                                process.wait(timeout=2)
+                            return current_text
                     else:
                         if saw_ready and saw_policy and saw_stats:
                             summary = validate_log_text("".join(lines))
@@ -453,6 +579,17 @@ def emit_summary(summary: ValidationSummary) -> str:
                 f"summary_result={summary.sched_compare_summary['result']}",
             ]
         )
+    if summary.ready["mode"] == "shell":
+        return "\n".join(
+            [
+                "result=ok",
+                f"ready_profile={summary.ready['profile']}",
+                f"ready_harts={summary.ready['harts']}",
+                f"ready_rvv={summary.ready['rvv']}",
+                f"ready_mode={summary.ready['mode']}",
+                "shell_result=ok",
+            ]
+        )
 
     return "\n".join(
         [
@@ -492,7 +629,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument(
         "--mode",
-        choices=("auto", "benchmark", "sched-compare"),
+        choices=("auto", "benchmark", "sched-compare", "shell"),
         default="auto",
         help="Validation contract to apply",
     )
@@ -517,11 +654,15 @@ def main(argv: list[str] | None = None) -> int:
             summary = validate_log_text(captured_log)
         elif args.mode == "sched-compare":
             summary = validate_sched_compare_log_text(captured_log)
+        elif args.mode == "shell":
+            summary = validate_shell_log_text(captured_log)
         else:
             ready_line = find_last_prefixed_line(captured_log, READY_PREFIX)
             ready = parse_kv_fields(ready_line, READY_PREFIX)
             if ready.get("mode") == "sched-compare":
                 summary = validate_sched_compare_log_text(captured_log)
+            elif ready.get("mode") == "shell":
+                summary = validate_shell_log_text(captured_log)
             else:
                 summary = validate_log_text(captured_log)
         summary_text = emit_summary(summary)
