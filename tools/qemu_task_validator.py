@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import os
+import selectors
 import subprocess
 import sys
 import time
@@ -192,43 +194,59 @@ def run_qemu(timeout_seconds: int) -> str:
     saw_ready = False
     saw_policy = False
     saw_stats = False
+    read_buffer = ""
 
     try:
+        if process.stdout is None:
+            raise ValidationError("qemu stdout pipe is unavailable")
+
+        selector = selectors.DefaultSelector()
+        stdout_fd = process.stdout.fileno()
+        os.set_blocking(stdout_fd, False)
+        selector.register(stdout_fd, selectors.EVENT_READ)
+
         while True:
-            if time.monotonic() > deadline:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 raise ValidationError(f"qemu timed out after {timeout_seconds}s")
 
-            if process.stdout is None:
-                raise ValidationError("qemu stdout pipe is unavailable")
-
-            line = process.stdout.readline()
-            if line:
-                lines.append(line)
-                stripped = line.strip()
-                saw_ready = saw_ready or stripped.startswith(READY_PREFIX)
-                saw_policy = saw_policy or stripped.startswith(POLICY_PREFIX)
-                saw_stats = saw_stats or stripped.startswith(STATS_PREFIX)
-                if saw_ready and saw_policy and saw_stats:
-                    summary = validate_log_text("".join(lines))
-                    if summary_has_runtime_progress(summary):
-                        process.terminate()
-                        try:
-                            process.wait(timeout=2)
-                        except subprocess.TimeoutExpired:
-                            process.kill()
-                            process.wait(timeout=2)
-                        return "".join(lines)
-                continue
+            events = selector.select(timeout=min(0.2, remaining))
+            for key, _ in events:
+                chunk = os.read(key.fd, 4096).decode("utf-8", errors="replace")
+                if not chunk:
+                    continue
+                read_buffer += chunk
+                while True:
+                    newline_index = read_buffer.find("\n")
+                    if newline_index < 0:
+                        break
+                    line = read_buffer[: newline_index + 1]
+                    read_buffer = read_buffer[newline_index + 1 :]
+                    lines.append(line)
+                    stripped = line.strip()
+                    saw_ready = saw_ready or stripped.startswith(READY_PREFIX)
+                    saw_policy = saw_policy or stripped.startswith(POLICY_PREFIX)
+                    saw_stats = saw_stats or stripped.startswith(STATS_PREFIX)
+                    if saw_ready and saw_policy and saw_stats:
+                        summary = validate_log_text("".join(lines))
+                        if summary_has_runtime_progress(summary):
+                            process.terminate()
+                            try:
+                                process.wait(timeout=2)
+                            except subprocess.TimeoutExpired:
+                                process.kill()
+                                process.wait(timeout=2)
+                            return "".join(lines)
 
             if process.poll() is not None:
                 break
-
-            time.sleep(0.05)
     finally:
         if process.poll() is None:
             process.kill()
             process.wait(timeout=2)
 
+    if read_buffer:
+        lines.append(read_buffer)
     output = "".join(lines)
     if process.returncode not in (0, -15, 143):
         raise ValidationError(f"qemu exited with unexpected code {process.returncode}\n{output}")

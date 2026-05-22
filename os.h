@@ -22,6 +22,15 @@ extern reg_t boot_hartid(void);
 extern volatile uint32_t g_boot_claim;
 extern volatile uint32_t g_boot_release_flag;
 extern uint8_t g_kernel_trap_stacks[MAXNUM_CPU][4096];
+extern reg_t g_last_switch_target[MAXNUM_CPU];
+#ifdef CONFIG_RVV
+struct context;
+extern struct context *g_rvv_live_context[MAXNUM_CPU];
+extern struct context *g_rvv_switch_save_context[MAXNUM_CPU];
+extern reg_t g_rvv_switch_restore_needed[MAXNUM_CPU];
+extern reg_t g_rvv_vlenb;
+extern reg_t g_rvv_context_bytes;
+#endif
 
 // 教学内核的轻量格式化输出，内核侧统一使用 kprintf。
 extern int vsnprintf(char *out, size_t capacity, const char *fmt, va_list args);
@@ -38,7 +47,10 @@ typedef void (*task_entry_t)(void);
 
 // 标记前台任务。只有前台任务可以通过 read 系统调用消费键盘输入。
 #define TASK_FLAG_FOREGROUND 1U
+// 只有显式声明的 vector 任务才允许在用户态持有 VS!=Off 的向量上下文。
 #define TASK_FLAG_VECTOR 2U
+#define TASK_FLAG_COMPUTE_BOUND 4U
+#define TASK_FLAG_MEMORY_BOUND 8U
 
 enum sched_policy {
   SCHED_POLICY_BASELINE = 0,
@@ -53,30 +65,28 @@ struct task_stats {
   uint32_t preemptions;
 };
 
+struct sched_task_snapshot {
+  uint32_t task_id;
+  uint32_t priority;
+  uint32_t flags;
+  uint32_t run_count;
+  struct task_stats stats;
+};
+
 struct scheduler_stats {
   uint32_t total_switches;
   uint32_t vector_switches;
+  uint32_t vector_mixed_switches;
+  uint32_t vector_affinity_hits;
   uint64_t scheduler_cycles;
 };
 
-#define RVV_VECTOR_REGISTER_COUNT 32U
-#define RVV_QEMU_VLENB 16U
-
 #include "context_layout.h"
 
-struct rvv_context {
-  reg_t vl;
-  reg_t vtype;
-  reg_t vstart;
-  reg_t vcsr;
-  uint8_t vregs[RVV_VECTOR_REGISTER_COUNT][RVV_QEMU_VLENB]
-      __attribute__((aligned(RVV_QEMU_VLENB)));
-};
-
 // trap_vector/switch_to 按此布局保存和恢复寄存器。
-// gp/tp、pc 和 status 都属于接口契约，调整字段顺序必须同步 entry.S。
-// RVV 状态作为同一 context 对象的追加扩展，保证 sscratch/boot/idle/task
-// 全部共享一套保存区。
+// gp/tp、pc、status 和 rvv_area 都属于接口契约，调整字段顺序必须同步 entry.S。
+// RVV 状态本身不再内嵌进 context，而是由 rvv_area 指向运行时按 vlenb
+// 分配的保存区，从而兼容不同实现的 VLEN。
 struct context {
   reg_t ra;
   reg_t sp;
@@ -111,11 +121,9 @@ struct context {
   reg_t t6;
   reg_t pc;
   reg_t status;
-  struct rvv_context rvv;
+  reg_t rvv_area;
 };
 
-_Static_assert(sizeof(struct rvv_context) == RVV_CONTEXT_SIZE_BYTES,
-               "rvv context layout drifted");
 _Static_assert(sizeof(struct context) == CONTEXT_SIZE_BYTES,
                "context layout drifted");
 
@@ -130,9 +138,13 @@ extern void sched_reset_stats(void);
 extern int sched_dump_stats(void);
 extern void sched_get_scheduler_stats(struct scheduler_stats *stats);
 extern int sched_get_task_stats(int task_id, struct task_stats *stats);
+extern int sched_get_task_snapshot(int task_id,
+                                   struct sched_task_snapshot *snapshot);
 extern void schedule(void);
 #ifdef CONFIG_RVV
 extern int sched_rvv_context_enabled(void);
+extern void sched_rvv_init(void);
+extern void sched_rvv_init_hart(void);
 extern void sched_note_vector_save(struct context *context);
 extern void sched_note_vector_restore(struct context *context);
 extern int sched_rvv_context_corruption_mode(void);

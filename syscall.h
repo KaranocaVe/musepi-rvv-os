@@ -7,5 +7,8 @@
 #define SYS_getcycle 4
 #define SYS_stats_reset 5
 #define SYS_stats_dump 6
+#define SYS_sched_set_policy 7
+#define SYS_sched_get_stats 8
+#define SYS_sched_get_task_stats 9
 
 #endif // __SYSCALL_H__

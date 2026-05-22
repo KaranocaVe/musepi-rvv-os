@@ -1,19 +1,21 @@
 #ifndef __PLATFORM_H__
 #define __PLATFORM_H__
 
-#ifndef CONFIG_PLATFORM_QEMU_VIRT_RV32
 #ifndef CONFIG_PLATFORM_QEMU_VIRT_RV64
 #ifndef CONFIG_PLATFORM_K1
 #define CONFIG_PLATFORM_QEMU_VIRT_RV64 1
 #endif
 #endif
+
+#ifndef __riscv_xlen
+#error "__riscv_xlen must be defined by the RISC-V toolchain"
 #endif
 
-#if defined(CONFIG_PLATFORM_K1) && (__riscv_xlen != 64)
-#error "SpacemiT K1 requires an RV64 build"
+#if __riscv_xlen != 64
+#error "task only supports RV64 builds"
 #endif
 
-#if defined(CONFIG_PLATFORM_QEMU_VIRT_RV32) || defined(CONFIG_PLATFORM_QEMU_VIRT_RV64)
+#if defined(CONFIG_PLATFORM_QEMU_VIRT_RV64)
 
 // QEMU RISC-V virt 的内存映射与 SiFive 风格 PLIC/CLINT 兼容。
 #ifndef PLATFORM_RAM_BASE
