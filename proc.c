@@ -393,3 +393,150 @@ int proc_spawn(task_entry_t entry, const char *name, uint32_t priority,
   return g_procs[proc_index].pid;
 }
 
+int proc_spawn_image(const char *path, const char *name, uint32_t priority,
+                     uint32_t flags, int parent_pid, int argc,
+                     const char *const argv[]) {
+  char header_buf[sizeof(struct prog_image_header)];
+  struct prog_image_header header;
+  char *image_allocation = NULL;
+  struct stat st;
+  int current_proc_index;
+  int cwd_inode = 0;
+  int fd;
+  int task_index;
+  int proc_index;
+  int file_size;
+
+  if (path == NULL || name == NULL) {
+    return -1;
+  }
+
+  current_proc_index = proc_index_for_current();
+  if (current_proc_index >= 0 && g_procs[current_proc_index].used) {
+    cwd_inode = g_procs[current_proc_index].cwd_inode;
+  }
+
+  if (memfs_stat_at(cwd_inode, path, &st) != 0 || st.type != MEMFS_TYPE_FILE ||
+      st.size < 0) {
+    return -1;
+  }
+
+  fd = proc_fd_open(path, O_RDONLY);
+  if (fd < 0) {
+    return -1;
+  }
+
+  file_size = proc_fd_read(fd, header_buf, sizeof(header_buf));
+  if (file_size != (int)sizeof(header)) {
+    (void)proc_fd_close(fd);
+    return -1;
+  }
+  for (size_t i = 0; i < sizeof(header); i++) {
+    ((uint8_t *)&header)[i] = (uint8_t)header_buf[i];
+  }
+  file_size = st.size;
+  if (proc_validate_program_image(&header, (uint32_t)file_size) != 0) {
+    (void)proc_fd_close(fd);
+    return -1;
+  }
+
+  image_allocation = kmalloc((size_t)header.memory_size);
+  if (image_allocation == NULL) {
+    (void)proc_fd_close(fd);
+    return -1;
+  }
+  for (uint32_t i = 0; i < header.memory_size; i++) {
+    image_allocation[i] = 0;
+  }
+
+  {
+    uint32_t total = 0U;
+
+    if (proc_fd_lseek(fd, (int)sizeof(header), SEEK_SET) < 0) {
+      (void)proc_fd_close(fd);
+      kfree(image_allocation);
+      return -1;
+    }
+    while (total < header.image_size) {
+      int n = proc_fd_read(fd, &image_allocation[total],
+                           proc_min_u32(128U, header.image_size - total));
+
+      if (n <= 0) {
+        (void)proc_fd_close(fd);
+        kfree(image_allocation);
+        return -1;
+      }
+      total += (uint32_t)n;
+    }
+    (void)proc_fd_close(fd);
+  }
+
+  asm volatile("fence.i" ::: "memory");
+
+  task_index = task_create_slot_from_pc((reg_t)(image_allocation + header.entry_offset),
+                                        priority,
+                                        flags | (uint32_t)proc_program_flags_from_image_flags(header.flags));
+  if (task_index < 0) {
+    kfree(image_allocation);
+    return -1;
+  }
+
+  proc_index = proc_find_free_index();
+  if (proc_index < 0) {
+    (void)sched_reap_task(task_index);
+    kfree(image_allocation);
+    return -1;
+  }
+
+  proc_zero(&g_procs[proc_index], sizeof(g_procs[proc_index]));
+  g_procs[proc_index].used = 1;
+  g_procs[proc_index].pid = proc_alloc_pid();
+  g_procs[proc_index].ppid = parent_pid > 0 ? parent_pid : 1;
+  g_procs[proc_index].task_index = task_index;
+  g_procs[proc_index].cwd_inode = 0;
+  g_procs[proc_index].wait_target_pid = 0;
+  g_procs[proc_index].image_allocation = image_allocation;
+  proc_copy_name(g_procs[proc_index].name, name);
+
+  if (proc_copy_argv(&g_procs[proc_index], argc, argv) != 0) {
+    proc_release_slot(proc_index, 1);
+    return -1;
+  }
+
+  if (parent_pid > 0) {
+    int parent_index = proc_find_index_by_pid(parent_pid);
+
+    if (parent_index >= 0 && g_procs[parent_index].used) {
+      g_procs[proc_index].cwd_inode = g_procs[parent_index].cwd_inode;
+    }
+  }
+
+  proc_init_stdio(&g_procs[proc_index], flags);
+  g_task_to_proc[task_index] = proc_index;
+  return g_procs[proc_index].pid;
+}
+
+void proc_set_task_image_owned(int task_index, void *image_allocation) {
+  int proc_index = proc_index_for_task(task_index);
+
+  if (proc_index < 0 || proc_index >= MAX_TASKS || !g_procs[proc_index].used) {
+    return;
+  }
+
+  g_procs[proc_index].image_allocation = image_allocation;
+}
+
+void proc_task_bootstrap(int task_index) { (void)task_index; }
+
+void proc_task_return(void) { proc_exit_current(0); }
+
+void proc_on_task_run(int task_index) { (void)task_index; }
+
+void proc_on_task_stop(int task_index) { (void)task_index; }
+
+int proc_prepare_schedule(int hart, int previous_task_index) {
+  (void)hart;
+  proc_maybe_reap_killed_locked(previous_task_index);
+  return 0;
+}
+
