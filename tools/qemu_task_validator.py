@@ -25,6 +25,8 @@ DEFAULT_PROFILE = {
 READY_PREFIX = "firstos-rvv ready "
 POLICY_PREFIX = "policy="
 STATS_PREFIX = "kernel=stats-probe "
+SCHED_COMPARE_PHASE_PREFIX = "sched-compare-phase "
+SCHED_COMPARE_SUMMARY_PREFIX = "sched-compare-summary "
 
 
 class ValidationError(RuntimeError):
@@ -36,6 +38,9 @@ class ValidationSummary:
     ready: Mapping[str, str]
     policy: Mapping[str, str]
     stats: Mapping[str, str]
+    sched_compare_baseline: Mapping[str, str] | None = None
+    sched_compare_vector_aware: Mapping[str, str] | None = None
+    sched_compare_summary: Mapping[str, str] | None = None
 
 
 def summary_has_runtime_progress(summary: ValidationSummary) -> bool:
@@ -69,10 +74,29 @@ def find_last_prefixed_line(text: str, prefix: str) -> str:
     return matched[-1]
 
 
+def find_all_prefixed_lines(text: str, prefix: str) -> list[str]:
+    matched = [line.strip() for line in text.splitlines() if line.strip().startswith(prefix)]
+    if not matched:
+        raise ValidationError(f"missing required line with prefix {prefix!r}")
+    return matched
+
+
 def require_fields(fields: Mapping[str, str], required: tuple[str, ...], label: str) -> None:
     missing = [key for key in required if key not in fields]
     if missing:
         raise ValidationError(f"missing required {label} field(s): {', '.join(missing)}")
+
+
+def require_non_negative_int_fields(
+    fields: Mapping[str, str], keys: tuple[str, ...], label: str
+) -> None:
+    for key in keys:
+        try:
+            value = int(fields[key])
+        except ValueError as exc:
+            raise ValidationError(f"non-integer {label} field {key}={fields[key]!r}") from exc
+        if value < 0:
+            raise ValidationError(f"negative {label} field {key}={value}")
 
 
 def validate_log_text(text: str) -> ValidationSummary:
@@ -87,7 +111,13 @@ def validate_log_text(text: str) -> ValidationSummary:
     require_fields(ready, ("profile", "harts", "rvv", "mode"), "ready")
     require_fields(
         policy,
-        ("policy", "total_switches", "vector_switches", "scheduler_cycles", "foreground_guard"),
+        (
+            "policy",
+            "total_switches",
+            "vector_switches",
+            "scheduler_cycles",
+            "foreground_guard",
+        ),
         "policy",
     )
     require_fields(
@@ -121,23 +151,147 @@ def validate_log_text(text: str) -> ValidationSummary:
             f"policy/stats mismatch: policy={policy['policy']} variant={stats['variant']}"
         )
 
-    for label, fields, keys in (
-        ("policy", policy, ("total_switches", "vector_switches", "scheduler_cycles")),
-        (
-            "stats",
-            stats,
-            ("cycles", "context_switches", "vector_saves", "vector_restores", "scheduler_cycles"),
-        ),
-    ):
-        for key in keys:
-            try:
-                value = int(fields[key])
-            except ValueError as exc:
-                raise ValidationError(f"non-integer {label} field {key}={fields[key]!r}") from exc
-            if value < 0:
-                raise ValidationError(f"negative {label} field {key}={value}")
+    require_non_negative_int_fields(
+        policy, ("total_switches", "vector_switches", "scheduler_cycles"), "policy"
+    )
+    require_non_negative_int_fields(
+        stats,
+        ("cycles", "context_switches", "vector_saves", "vector_restores", "scheduler_cycles"),
+        "stats",
+    )
 
     return ValidationSummary(ready=ready, policy=policy, stats=stats)
+
+
+def parse_sched_compare_phases(text: str) -> tuple[dict[str, str], dict[str, str]]:
+    phase_lines = find_all_prefixed_lines(text, SCHED_COMPARE_PHASE_PREFIX)
+    phases: dict[str, dict[str, str]] = {}
+
+    for line in phase_lines:
+        fields = parse_kv_fields(line, SCHED_COMPARE_PHASE_PREFIX)
+        require_fields(
+            fields,
+            (
+                "policy",
+                "cycles",
+                "vector_switches",
+                "vector_mixed_switches",
+                "vector_affinity_hits",
+                "context_switches",
+                "scheduler_cycles",
+                "failures",
+                "result",
+            ),
+            "sched-compare-phase",
+        )
+        require_non_negative_int_fields(
+            fields,
+            (
+                "cycles",
+                "vector_switches",
+                "vector_mixed_switches",
+                "vector_affinity_hits",
+                "context_switches",
+                "scheduler_cycles",
+                "failures",
+            ),
+            "sched-compare-phase",
+        )
+        phases[fields["policy"]] = fields
+
+    if "baseline" not in phases or "vector-aware" not in phases:
+        raise ValidationError("sched-compare phases must include baseline and vector-aware")
+
+    return phases["baseline"], phases["vector-aware"]
+
+
+def validate_sched_compare_summary(
+    summary_fields: Mapping[str, str],
+    baseline: Mapping[str, str],
+    vector_aware: Mapping[str, str],
+) -> None:
+    require_fields(
+        summary_fields,
+        (
+            "baseline_mixed",
+            "vector_aware_mixed",
+            "baseline_switches",
+            "vector_aware_switches",
+            "baseline_affinity_hits",
+            "vector_aware_affinity_hits",
+            "baseline_sched_cycles",
+            "vector_aware_sched_cycles",
+            "result",
+        ),
+        "sched-compare-summary",
+    )
+    require_non_negative_int_fields(
+        summary_fields,
+        (
+            "baseline_mixed",
+            "vector_aware_mixed",
+            "baseline_switches",
+            "vector_aware_switches",
+            "baseline_affinity_hits",
+            "vector_aware_affinity_hits",
+            "baseline_sched_cycles",
+            "vector_aware_sched_cycles",
+        ),
+        "sched-compare-summary",
+    )
+    if summary_fields["result"] != "ok":
+        raise ValidationError(f"sched-compare summary result={summary_fields['result']!r}")
+
+    checks = (
+        ("baseline_mixed", baseline["vector_mixed_switches"]),
+        ("vector_aware_mixed", vector_aware["vector_mixed_switches"]),
+        ("baseline_switches", baseline["vector_switches"]),
+        ("vector_aware_switches", vector_aware["vector_switches"]),
+        ("baseline_affinity_hits", baseline["vector_affinity_hits"]),
+        ("vector_aware_affinity_hits", vector_aware["vector_affinity_hits"]),
+        ("baseline_sched_cycles", baseline["scheduler_cycles"]),
+        ("vector_aware_sched_cycles", vector_aware["scheduler_cycles"]),
+    )
+    for summary_key, expected in checks:
+        if summary_fields[summary_key] != expected:
+            raise ValidationError(
+                f"sched-compare summary mismatch for {summary_key}: "
+                f"{summary_fields[summary_key]!r} != {expected!r}"
+            )
+
+    for label, fields in (("baseline", baseline), ("vector-aware", vector_aware)):
+        if fields["result"] != "ok":
+            raise ValidationError(f"sched-compare phase {label} result={fields['result']!r}")
+        if fields["failures"] != "0":
+            raise ValidationError(f"sched-compare phase {label} failures={fields['failures']!r}")
+
+
+def validate_sched_compare_log_text(text: str) -> ValidationSummary:
+    ready_line = find_last_prefixed_line(text, READY_PREFIX)
+    summary_line = find_last_prefixed_line(text, SCHED_COMPARE_SUMMARY_PREFIX)
+    baseline_phase, vector_aware_phase = parse_sched_compare_phases(text)
+
+    ready = parse_kv_fields(ready_line, READY_PREFIX)
+    summary_fields = parse_kv_fields(summary_line, SCHED_COMPARE_SUMMARY_PREFIX)
+
+    require_fields(ready, ("profile", "harts", "rvv", "mode"), "ready")
+    if ready["harts"] != DEFAULT_PROFILE["QEMU_SMP"]:
+        raise ValidationError(f"unexpected harts value: {ready['harts']}")
+    if ready["rvv"] != "on":
+        raise ValidationError(f"unexpected rvv value: {ready['rvv']}")
+    if ready["mode"] != "sched-compare":
+        raise ValidationError(f"unexpected mode value: {ready['mode']}")
+
+    validate_sched_compare_summary(summary_fields, baseline_phase, vector_aware_phase)
+
+    return ValidationSummary(
+        ready=ready,
+        policy={},
+        stats={},
+        sched_compare_baseline=baseline_phase,
+        sched_compare_vector_aware=vector_aware_phase,
+        sched_compare_summary=summary_fields,
+    )
 
 
 def run_command(command: list[str], cwd: Path, timeout: int | None = None) -> subprocess.CompletedProcess[str]:
@@ -156,8 +310,13 @@ def run_command(command: list[str], cwd: Path, timeout: int | None = None) -> su
         raise ValidationError(f"command timed out after {timeout}s: {' '.join(command)}\n{output}") from exc
 
 
-def build_kernel() -> str:
-    command = ["make", "-C", "task"] + [f"{key}={value}" for key, value in DEFAULT_PROFILE.items()]
+def build_kernel(mode: str) -> str:
+    profile = dict(DEFAULT_PROFILE)
+
+    if mode == "sched-compare":
+        profile["TASK_USER_MODE"] = "sched-compare"
+
+    command = ["make", "-C", "task"] + [f"{key}={value}" for key, value in profile.items()]
     result = run_command(command, cwd=ROOT)
     if result.returncode != 0:
         raise ValidationError(f"build failed with exit code {result.returncode}\n{result.stdout}")
@@ -179,7 +338,7 @@ def qemu_command() -> list[str]:
     ]
 
 
-def run_qemu(timeout_seconds: int) -> str:
+def run_qemu(timeout_seconds: int, mode: str) -> str:
     command = qemu_command()
     process = subprocess.Popen(
         command,
@@ -194,6 +353,7 @@ def run_qemu(timeout_seconds: int) -> str:
     saw_ready = False
     saw_policy = False
     saw_stats = False
+    saw_sched_compare_summary = False
     read_buffer = ""
 
     try:
@@ -227,9 +387,12 @@ def run_qemu(timeout_seconds: int) -> str:
                     saw_ready = saw_ready or stripped.startswith(READY_PREFIX)
                     saw_policy = saw_policy or stripped.startswith(POLICY_PREFIX)
                     saw_stats = saw_stats or stripped.startswith(STATS_PREFIX)
-                    if saw_ready and saw_policy and saw_stats:
-                        summary = validate_log_text("".join(lines))
-                        if summary_has_runtime_progress(summary):
+                    saw_sched_compare_summary = saw_sched_compare_summary or stripped.startswith(
+                        SCHED_COMPARE_SUMMARY_PREFIX
+                    )
+                    if mode == "sched-compare":
+                        if saw_ready and saw_sched_compare_summary:
+                            validate_sched_compare_log_text("".join(lines))
                             process.terminate()
                             try:
                                 process.wait(timeout=2)
@@ -237,6 +400,17 @@ def run_qemu(timeout_seconds: int) -> str:
                                 process.kill()
                                 process.wait(timeout=2)
                             return "".join(lines)
+                    else:
+                        if saw_ready and saw_policy and saw_stats:
+                            summary = validate_log_text("".join(lines))
+                            if summary_has_runtime_progress(summary):
+                                process.terminate()
+                                try:
+                                    process.wait(timeout=2)
+                                except subprocess.TimeoutExpired:
+                                    process.kill()
+                                    process.wait(timeout=2)
+                                return "".join(lines)
 
             if process.poll() is not None:
                 break
@@ -259,6 +433,27 @@ def save_text(path: Path, text: str) -> None:
 
 
 def emit_summary(summary: ValidationSummary) -> str:
+    if summary.ready["mode"] == "sched-compare":
+        assert summary.sched_compare_baseline is not None
+        assert summary.sched_compare_vector_aware is not None
+        assert summary.sched_compare_summary is not None
+        return "\n".join(
+            [
+                "result=ok",
+                f"ready_profile={summary.ready['profile']}",
+                f"ready_harts={summary.ready['harts']}",
+                f"ready_rvv={summary.ready['rvv']}",
+                f"ready_mode={summary.ready['mode']}",
+                f"baseline_switches={summary.sched_compare_baseline['vector_switches']}",
+                f"vector_aware_switches={summary.sched_compare_vector_aware['vector_switches']}",
+                f"baseline_affinity_hits={summary.sched_compare_baseline['vector_affinity_hits']}",
+                f"vector_aware_affinity_hits={summary.sched_compare_vector_aware['vector_affinity_hits']}",
+                f"baseline_sched_cycles={summary.sched_compare_baseline['scheduler_cycles']}",
+                f"vector_aware_sched_cycles={summary.sched_compare_vector_aware['scheduler_cycles']}",
+                f"summary_result={summary.sched_compare_summary['result']}",
+            ]
+        )
+
     return "\n".join(
         [
             "result=ok",
@@ -295,6 +490,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default=None,
         help="Validate an existing log file instead of building and running QEMU",
     )
+    parser.add_argument(
+        "--mode",
+        choices=("auto", "benchmark", "sched-compare"),
+        default="auto",
+        help="Validation contract to apply",
+    )
     return parser.parse_args(argv)
 
 
@@ -306,12 +507,23 @@ def main(argv: list[str] | None = None) -> int:
         if args.validate_log is not None:
             captured_log = args.validate_log.read_text(encoding="utf-8")
         else:
-            build_output = build_kernel()
+            run_mode = "benchmark" if args.mode == "auto" else args.mode
+            build_output = build_kernel(run_mode)
             save_text(args.summary_path.with_suffix(".build.log"), build_output)
-            captured_log = run_qemu(args.timeout)
+            captured_log = run_qemu(args.timeout, run_mode)
         save_text(args.log_path, captured_log)
 
-        summary = validate_log_text(captured_log)
+        if args.mode == "benchmark":
+            summary = validate_log_text(captured_log)
+        elif args.mode == "sched-compare":
+            summary = validate_sched_compare_log_text(captured_log)
+        else:
+            ready_line = find_last_prefixed_line(captured_log, READY_PREFIX)
+            ready = parse_kv_fields(ready_line, READY_PREFIX)
+            if ready.get("mode") == "sched-compare":
+                summary = validate_sched_compare_log_text(captured_log)
+            else:
+                summary = validate_log_text(captured_log)
         summary_text = emit_summary(summary)
         save_text(args.summary_path, summary_text + "\n")
         print(summary_text)
