@@ -872,3 +872,157 @@ static void task_shell(void) {
       puts("unknown command");
     }
   }
+}
+
+int user_spawn_builtin_program(const char *prog, int argc,
+                               const char *const argv[]) {
+  int parent_pid = proc_current_pid();
+  const char *name = prog;
+
+  if (prog == NULL) {
+    return -1;
+  }
+  if (prog[0] == '/') {
+    const char *scan = prog;
+    const char *last = prog;
+
+    while (*scan != '\0') {
+      if (*scan == '/') {
+        last = scan + 1;
+      }
+      scan++;
+    }
+    name = last;
+  }
+
+#ifdef CONFIG_RVV
+  if (str_eq(name, "hpc")) {
+    return proc_spawn(task_prog_hpc, "hpc", HPC_LAUNCHER_PRIORITY,
+                      TASK_FLAG_COMPUTE_BOUND | TASK_FLAG_VECTOR, parent_pid,
+                      argc, argv);
+  }
+  if (str_eq(name, "schedcmp")) {
+    return proc_spawn(task_prog_schedcmp, "schedcmp", TASK_HIGH_PRIORITY, 0U,
+                      parent_pid, argc, argv);
+  }
+  if (str_eq(name, "_hpcw0")) {
+    return proc_spawn(task_hpc_worker_0, "_hpcw0", HPC_WORKER_PRIORITY,
+                      TASK_FLAG_COMPUTE_BOUND | TASK_FLAG_VECTOR, parent_pid,
+                      argc, argv);
+  }
+  if (str_eq(name, "_hpcw1")) {
+    return proc_spawn(task_hpc_worker_1, "_hpcw1", HPC_WORKER_PRIORITY,
+                      TASK_FLAG_COMPUTE_BOUND | TASK_FLAG_VECTOR, parent_pid,
+                      argc, argv);
+  }
+  if (str_eq(name, "_hpcw2")) {
+    return proc_spawn(task_hpc_worker_2, "_hpcw2", HPC_WORKER_PRIORITY,
+                      TASK_FLAG_COMPUTE_BOUND | TASK_FLAG_VECTOR, parent_pid,
+                      argc, argv);
+  }
+  if (str_eq(name, "_hpcw3")) {
+    return proc_spawn(task_hpc_worker_3, "_hpcw3", HPC_WORKER_PRIORITY,
+                      TASK_FLAG_COMPUTE_BOUND | TASK_FLAG_VECTOR, parent_pid,
+                      argc, argv);
+  }
+  if (str_eq(name, "_hpcw4")) {
+    return proc_spawn(task_hpc_worker_4, "_hpcw4", HPC_WORKER_PRIORITY,
+                      TASK_FLAG_COMPUTE_BOUND | TASK_FLAG_VECTOR, parent_pid,
+                      argc, argv);
+  }
+  if (str_eq(name, "_hpcw5")) {
+    return proc_spawn(task_hpc_worker_5, "_hpcw5", HPC_WORKER_PRIORITY,
+                      TASK_FLAG_COMPUTE_BOUND | TASK_FLAG_VECTOR, parent_pid,
+                      argc, argv);
+  }
+  if (str_eq(name, "_hpcw6")) {
+    return proc_spawn(task_hpc_worker_6, "_hpcw6", HPC_WORKER_PRIORITY,
+                      TASK_FLAG_COMPUTE_BOUND | TASK_FLAG_VECTOR, parent_pid,
+                      argc, argv);
+  }
+  if (str_eq(name, "_hpcw7")) {
+    return proc_spawn(task_hpc_worker_7, "_hpcw7", HPC_WORKER_PRIORITY,
+                      TASK_FLAG_COMPUTE_BOUND | TASK_FLAG_VECTOR, parent_pid,
+                      argc, argv);
+  }
+  if (str_eq(name, "_cmprvva")) {
+    return proc_spawn(task_sched_compare_rvv_a, "_cmprvva", RVV_TEST_PRIORITY,
+                      TASK_FLAG_VECTOR, parent_pid, argc, argv);
+  }
+  if (str_eq(name, "_cmprvvb")) {
+    return proc_spawn(task_sched_compare_rvv_b, "_cmprvvb", RVV_TEST_PRIORITY,
+                      TASK_FLAG_VECTOR, parent_pid, argc, argv);
+  }
+  if (str_eq(name, "_cmprvvc")) {
+    return proc_spawn(task_sched_compare_rvv_c, "_cmprvvc", RVV_TEST_PRIORITY,
+                      TASK_FLAG_VECTOR, parent_pid, argc, argv);
+  }
+  if (str_eq(name, "_cmprvvd")) {
+    return proc_spawn(task_sched_compare_rvv_d, "_cmprvvd", RVV_TEST_PRIORITY,
+                      TASK_FLAG_VECTOR, parent_pid, argc, argv);
+  }
+  if (str_eq(name, "_cmprvve")) {
+    return proc_spawn(task_sched_compare_rvv_e, "_cmprvve", RVV_TEST_PRIORITY,
+                      TASK_FLAG_VECTOR, parent_pid, argc, argv);
+  }
+  if (str_eq(name, "_cmprvvf")) {
+    return proc_spawn(task_sched_compare_rvv_f, "_cmprvvf", RVV_TEST_PRIORITY,
+                      TASK_FLAG_VECTOR, parent_pid, argc, argv);
+  }
+  if (str_eq(name, "_cmprvvg")) {
+    return proc_spawn(task_sched_compare_rvv_g, "_cmprvvg", RVV_TEST_PRIORITY,
+                      TASK_FLAG_VECTOR, parent_pid, argc, argv);
+  }
+  if (str_eq(name, "_cmprvvh")) {
+    return proc_spawn(task_sched_compare_rvv_h, "_cmprvvh", RVV_TEST_PRIORITY,
+                      TASK_FLAG_VECTOR, parent_pid, argc, argv);
+  }
+  if (str_eq(name, "_cmprvvi")) {
+    return proc_spawn(task_sched_compare_rvv_i, "_cmprvvi", RVV_TEST_PRIORITY,
+                      TASK_FLAG_VECTOR, parent_pid, argc, argv);
+  }
+  if (str_eq(name, "_cmpl1")) {
+    return proc_spawn(task_sched_compare_scalar_l1, "_cmpl1", RVV_TEST_PRIORITY,
+                      0U, parent_pid, argc, argv);
+  }
+  if (str_eq(name, "_cmpl2")) {
+    return proc_spawn(task_sched_compare_scalar_l2, "_cmpl2", RVV_TEST_PRIORITY,
+                      0U, parent_pid, argc, argv);
+  }
+  if (str_eq(name, "_cmpl4")) {
+    return proc_spawn(task_sched_compare_scalar_l4, "_cmpl4", RVV_TEST_PRIORITY,
+                      0U, parent_pid, argc, argv);
+  }
+#endif
+  return -1;
+}
+
+static int spawn_internal_program(const char *prog) {
+  char path[MEMFS_PATH_MAX];
+  int pos = 0;
+
+  if (prog == NULL) {
+    return -1;
+  }
+  if (prog[0] == '/') {
+    return spawn(prog, 0, NULL);
+  }
+  if (prog[0] == '_') {
+    static const char prefix[] = "/.sys/";
+
+    for (int i = 0; prefix[i] != '\0' && pos + 1 < MEMFS_PATH_MAX; i++) {
+      path[pos++] = prefix[i];
+    }
+  } else {
+    static const char prefix[] = "/bin/";
+
+    for (int i = 0; prefix[i] != '\0' && pos + 1 < MEMFS_PATH_MAX; i++) {
+      path[pos++] = prefix[i];
+    }
+  }
+  for (int i = 0; prog[i] != '\0' && pos + 1 < MEMFS_PATH_MAX; i++) {
+    path[pos++] = prog[i];
+  }
+  path[pos] = '\0';
+  return spawn(path, 0, NULL);
+}
