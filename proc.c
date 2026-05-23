@@ -879,3 +879,185 @@ int proc_fd_lseek(int fd, int offset, int whence) {
   return entry->offset;
 }
 
+int proc_fd_readdir(int fd, struct dirent *out) {
+  int proc_index = proc_index_for_current();
+  struct proc_fd *entry;
+
+  if (proc_index < 0 || fd < 0 || fd >= PROC_MAX_FDS || out == NULL) {
+    return -1;
+  }
+
+  entry = &g_procs[proc_index].fds[fd];
+  if (entry->type != PROC_FD_MEMFS || !memfs_is_dir(entry->inode_index)) {
+    return -1;
+  }
+  return memfs_dir_readdir(entry->inode_index, &entry->offset, out);
+}
+
+int proc_chdir(const char *path) {
+  int proc_index = proc_index_for_current();
+  int inode_index;
+
+  if (proc_index < 0) {
+    return -1;
+  }
+  if (memfs_chdir_at(g_procs[proc_index].cwd_inode, path, &inode_index) != 0) {
+    return -1;
+  }
+  g_procs[proc_index].cwd_inode = inode_index;
+  return 0;
+}
+
+int proc_getcwd(char *buf, uint32_t cap) {
+  int proc_index = proc_index_for_current();
+
+  if (proc_index < 0) {
+    return -1;
+  }
+  return memfs_format_path(g_procs[proc_index].cwd_inode, buf, cap);
+}
+
+void proc_notify_stdin_ready(void) {
+  for (int i = 0; i < MAX_TASKS; i++) {
+    if (!g_procs[i].used || g_procs[i].fds[0].type != PROC_FD_STDIN ||
+        g_procs[i].wait_target_pid != 0) {
+      continue;
+    }
+    if (sched_task_state(g_procs[i].task_index) == PROC_STATE_BLOCKED) {
+      (void)sched_wake_task(g_procs[i].task_index);
+    }
+  }
+}
+
+int proc_try_exit_killed_current(void) {
+  int proc_index = proc_index_for_current();
+
+  if (proc_index < 0) {
+    return 0;
+  }
+  if (g_procs[proc_index].kill_pending) {
+    proc_exit_current(-1);
+  }
+  return 0;
+}
+
+int proc_pick_task_to_run_locked(void) { return -1; }
+
+int proc_task_state_locked(int task_index) { return sched_task_state(task_index); }
+
+int proc_task_pid_locked(int task_index) {
+  int proc_index = proc_index_for_task(task_index);
+
+  if (proc_index < 0 || !g_procs[proc_index].used) {
+    return -1;
+  }
+  return g_procs[proc_index].pid;
+}
+
+int proc_task_should_run_locked(int task_index) {
+  return proc_task_state_locked(task_index) == PROC_STATE_READY;
+}
+
+int proc_find_runnable_foreground_locked(void) { return -1; }
+
+void proc_mark_ready_locked(int task_index) { (void)task_index; }
+
+void proc_mark_running_locked(int task_index) { (void)task_index; }
+
+void proc_mark_blocked_locked(int task_index) { (void)task_index; }
+
+void proc_maybe_reap_killed_locked(int task_index) {
+  int proc_index = proc_index_for_task(task_index);
+
+  if (proc_index < 0 || proc_index >= MAX_TASKS || !g_procs[proc_index].used) {
+    return;
+  }
+  if (g_procs[proc_index].kill_pending &&
+      sched_task_state(task_index) == PROC_STATE_RUNNING) {
+    proc_on_task_exit(task_index, -1);
+  }
+}
+
+int proc_find_zombie_child_locked(int parent_pid, int target_pid,
+                                  int *child_task_index) {
+  for (int i = 0; i < MAX_TASKS; i++) {
+    if (!g_procs[i].used || g_procs[i].ppid != parent_pid) {
+      continue;
+    }
+    if (target_pid != -1 && g_procs[i].pid != target_pid) {
+      continue;
+    }
+    if (sched_task_state(g_procs[i].task_index) == PROC_STATE_ZOMBIE) {
+      if (child_task_index != NULL) {
+        *child_task_index = g_procs[i].task_index;
+      }
+      return g_procs[i].pid;
+    }
+  }
+  return -1;
+}
+
+int proc_find_waitable_child_locked(int parent_pid, int target_pid) {
+  for (int i = 0; i < MAX_TASKS; i++) {
+    if (!g_procs[i].used || g_procs[i].ppid != parent_pid) {
+      continue;
+    }
+    if (target_pid != -1 && g_procs[i].pid != target_pid) {
+      continue;
+    }
+    return g_procs[i].pid;
+  }
+  return -1;
+}
+
+int proc_parent_pid_locked(int task_index) {
+  int proc_index = proc_index_for_task(task_index);
+
+  if (proc_index < 0) {
+    return -1;
+  }
+  return g_procs[proc_index].ppid;
+}
+
+int proc_is_shell_pid(int pid) { return pid == 1; }
+
+int proc_task_cwd_locked(int task_index) {
+  int proc_index = proc_index_for_task(task_index);
+
+  if (proc_index < 0) {
+    return 0;
+  }
+  return g_procs[proc_index].cwd_inode;
+}
+
+void proc_set_task_cwd_locked(int task_index, int inode_index) {
+  int proc_index = proc_index_for_task(task_index);
+
+  if (proc_index < 0) {
+    return;
+  }
+  g_procs[proc_index].cwd_inode = inode_index;
+}
+
+void proc_reset_runtime_state_locked(void) {}
+
+void proc_copy_task_name_locked(int task_index, char *buf, uint32_t cap) {
+  int proc_index;
+  int i = 0;
+
+  if (buf == NULL || cap == 0U) {
+    return;
+  }
+
+  proc_index = proc_index_for_task(task_index);
+  if (proc_index < 0 || !g_procs[proc_index].used) {
+    buf[0] = '\0';
+    return;
+  }
+
+  while ((uint32_t)i + 1U < cap && g_procs[proc_index].name[i] != '\0') {
+    buf[i] = g_procs[proc_index].name[i];
+    i++;
+  }
+  buf[i] = '\0';
+}
