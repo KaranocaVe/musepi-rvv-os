@@ -726,3 +726,156 @@ int proc_list(struct proc_info *buf, int max_count) {
   return count;
 }
 
+static int proc_alloc_fd(struct proc_entry *proc) {
+  for (int fd = 3; fd < PROC_MAX_FDS; fd++) {
+    if (proc->fds[fd].type == PROC_FD_NONE) {
+      return fd;
+    }
+  }
+  return -1;
+}
+
+int proc_fd_read(int fd, char *buf, uint32_t count) {
+  int proc_index = proc_index_for_current();
+  struct proc_fd *entry;
+
+  if (proc_index < 0 && fd == 0) {
+    if (!task_current_is_foreground()) {
+      return -1;
+    }
+    return uart_read(buf, count);
+  }
+  if (proc_index < 0 || fd < 0 || fd >= PROC_MAX_FDS) {
+    return -1;
+  }
+
+  entry = &g_procs[proc_index].fds[fd];
+  switch (entry->type) {
+  case PROC_FD_STDIN:
+    return uart_read(buf, count);
+  case PROC_FD_MEMFS:
+    if (memfs_is_dir(entry->inode_index)) {
+      return -1;
+    }
+    return memfs_file_read(entry->inode_index, &entry->offset, buf, count);
+  default:
+    return -1;
+  }
+}
+
+int proc_fd_write(int fd, const char *buf, uint32_t count) {
+  int proc_index = proc_index_for_current();
+  struct proc_fd *entry;
+
+  if (proc_index < 0 && (fd == 1 || fd == 2)) {
+    uint32_t written = 0;
+
+    console_acquire();
+    for (written = 0; written < count; written++) {
+      uart_putc_raw(buf[written]);
+    }
+    console_release();
+    return (int)written;
+  }
+  if (proc_index < 0 || fd < 0 || fd >= PROC_MAX_FDS) {
+    return -1;
+  }
+
+  entry = &g_procs[proc_index].fds[fd];
+  switch (entry->type) {
+  case PROC_FD_STDOUT:
+  case PROC_FD_STDERR: {
+    uint32_t written = 0;
+
+    console_acquire();
+    for (written = 0; written < count; written++) {
+      uart_putc_raw(buf[written]);
+    }
+    console_release();
+    return (int)written;
+  }
+  case PROC_FD_MEMFS:
+    if (memfs_is_dir(entry->inode_index)) {
+      return -1;
+    }
+    return memfs_file_write(entry->inode_index, &entry->offset, buf, count,
+                            0);
+  default:
+    return -1;
+  }
+}
+
+int proc_fd_open(const char *path, int flags) {
+  int proc_index = proc_index_for_current();
+  int inode_index;
+  int fd;
+
+  if (proc_index < 0 || path == NULL) {
+    return -1;
+  }
+
+  inode_index = memfs_open_at(g_procs[proc_index].cwd_inode, path, flags);
+  if (inode_index < 0) {
+    return -1;
+  }
+
+  fd = proc_alloc_fd(&g_procs[proc_index]);
+  if (fd < 0) {
+    return -1;
+  }
+
+  g_procs[proc_index].fds[fd].type = PROC_FD_MEMFS;
+  g_procs[proc_index].fds[fd].inode_index = inode_index;
+  g_procs[proc_index].fds[fd].offset = 0;
+  g_procs[proc_index].fds[fd].flags = flags;
+  return fd;
+}
+
+int proc_fd_close(int fd) {
+  int proc_index = proc_index_for_current();
+
+  if (proc_index < 0 || fd < 3 || fd >= PROC_MAX_FDS) {
+    return -1;
+  }
+
+  proc_zero(&g_procs[proc_index].fds[fd], sizeof(g_procs[proc_index].fds[fd]));
+  return 0;
+}
+
+int proc_fd_lseek(int fd, int offset, int whence) {
+  int proc_index = proc_index_for_current();
+  struct proc_fd *entry;
+  struct stat st;
+  int base = 0;
+
+  if (proc_index < 0 || fd < 0 || fd >= PROC_MAX_FDS) {
+    return -1;
+  }
+
+  entry = &g_procs[proc_index].fds[fd];
+  if (entry->type != PROC_FD_MEMFS || memfs_is_dir(entry->inode_index) ||
+      memfs_stat_inode(entry->inode_index, &st) != 0) {
+    return -1;
+  }
+
+  switch (whence) {
+  case SEEK_SET:
+    base = 0;
+    break;
+  case SEEK_CUR:
+    base = entry->offset;
+    break;
+  case SEEK_END:
+    base = st.size;
+    break;
+  default:
+    return -1;
+  }
+
+  entry->offset = base + offset;
+  if (entry->offset < 0) {
+    entry->offset = 0;
+  }
+  return entry->offset;
+}
+
