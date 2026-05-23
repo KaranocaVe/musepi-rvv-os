@@ -540,3 +540,189 @@ int proc_prepare_schedule(int hart, int previous_task_index) {
   return 0;
 }
 
+void proc_on_task_exit(int task_index, int exit_status) {
+  int proc_index = proc_index_for_task(task_index);
+  int exiting_pid;
+  int parent_pid;
+
+  if (task_index < 0 || task_index >= MAX_TASKS) {
+    return;
+  }
+
+  if (proc_index < 0 || proc_index >= MAX_TASKS || !g_procs[proc_index].used) {
+    (void)sched_reap_task(task_index);
+    return;
+  }
+
+  if (sched_task_state(task_index) == PROC_STATE_ZOMBIE) {
+    return;
+  }
+
+  exiting_pid = g_procs[proc_index].pid;
+  parent_pid = g_procs[proc_index].ppid;
+  g_procs[proc_index].exit_status = exit_status;
+  g_procs[proc_index].kill_pending = 0;
+  proc_close_all_fds(&g_procs[proc_index]);
+  (void)sched_set_task_state(task_index, PROC_STATE_ZOMBIE);
+  proc_notify_waiter_on_exit(exiting_pid, parent_pid, exit_status);
+  proc_reparent_children(exiting_pid, 1);
+}
+
+int proc_current_pid(void) {
+  int proc_index = proc_index_for_current();
+
+  if (proc_index < 0) {
+    return 1;
+  }
+  return g_procs[proc_index].pid;
+}
+
+int proc_current_ppid(void) {
+  int proc_index = proc_index_for_current();
+
+  if (proc_index < 0) {
+    return 0;
+  }
+  return g_procs[proc_index].ppid;
+}
+
+int proc_current_task_index(void) {
+  return sched_current_task_index();
+}
+
+int proc_current_is_foreground(void) {
+  int proc_index = proc_index_for_current();
+
+  if (proc_index < 0) {
+    return 0;
+  }
+  return g_procs[proc_index].fds[0].type == PROC_FD_STDIN;
+}
+
+int proc_current_argc(void) {
+  int proc_index = proc_index_for_current();
+
+  if (proc_index < 0) {
+    return -1;
+  }
+  return g_procs[proc_index].argc;
+}
+
+int proc_current_getarg(int index, char *buf, uint32_t cap) {
+  int proc_index = proc_index_for_current();
+  int arg_offset;
+  int i = 0;
+
+  if (proc_index < 0 || buf == NULL || cap == 0U || index < 0 ||
+      index >= g_procs[proc_index].argc) {
+    return -1;
+  }
+
+  arg_offset = g_procs[proc_index].argv_offsets[index];
+  if (arg_offset < 0 || arg_offset >= PROC_ARG_BYTES) {
+    return -1;
+  }
+
+  while ((uint32_t)i + 1U < cap &&
+         g_procs[proc_index].argv[arg_offset + i] != '\0') {
+    buf[i] = g_procs[proc_index].argv[arg_offset + i];
+    i++;
+  }
+  buf[i] = '\0';
+  return 0;
+}
+
+int proc_waitpid(int pid, int *status) {
+  int proc_index = proc_index_for_current();
+  int self_pid;
+  int matched_child_pid = -1;
+
+  if (proc_index < 0 || (pid == 0 || pid < -1)) {
+    return -1;
+  }
+
+  self_pid = g_procs[proc_index].pid;
+  for (int i = 0; i < MAX_TASKS; i++) {
+    if (!g_procs[i].used || g_procs[i].ppid != self_pid) {
+      continue;
+    }
+    if (pid != -1 && g_procs[i].pid != pid) {
+      continue;
+    }
+    if (sched_task_state(g_procs[i].task_index) == PROC_STATE_ZOMBIE) {
+      g_procs[proc_index].wait_target_pid = 0;
+      g_procs[proc_index].wait_result_pid = 0;
+      g_procs[proc_index].wait_result_status = 0;
+      return proc_reap_zombie_index(i, status);
+    }
+    matched_child_pid = g_procs[i].pid;
+  }
+
+  if (matched_child_pid < 0) {
+    g_procs[proc_index].wait_target_pid = 0;
+    g_procs[proc_index].wait_result_pid = 0;
+    g_procs[proc_index].wait_result_status = 0;
+    return -1;
+  }
+
+  return proc_waitpid_block_current(proc_index, pid);
+}
+
+int proc_kill(int pid) {
+  int proc_index = proc_find_index_by_pid(pid);
+  int task_index;
+  int state;
+
+  if (pid <= 0 || pid == 1 || proc_index < 0 || !g_procs[proc_index].used) {
+    return -1;
+  }
+
+  task_index = g_procs[proc_index].task_index;
+  state = sched_task_state(task_index);
+  if (state == PROC_STATE_ZOMBIE || state == PROC_STATE_UNUSED) {
+    return 0;
+  }
+
+  g_procs[proc_index].kill_pending = 1;
+  if (state == PROC_STATE_READY || state == PROC_STATE_BLOCKED) {
+    proc_on_task_exit(task_index, -1);
+  }
+  return 0;
+}
+
+void proc_exit_current(int status) {
+  int task_index = proc_current_task_index();
+
+  if (task_index < 0) {
+    panic("proc_exit_current without current task");
+  }
+
+  proc_on_task_exit(task_index, status);
+  schedule();
+  panic("proc_exit_current resumed unexpectedly");
+}
+
+int proc_list(struct proc_info *buf, int max_count) {
+  int count = 0;
+
+  if (buf == NULL || max_count <= 0) {
+    return -1;
+  }
+
+  for (int i = 0; i < MAX_TASKS && count < max_count; i++) {
+    if (!g_procs[i].used) {
+      continue;
+    }
+    buf[count].pid = g_procs[i].pid;
+    buf[count].ppid = g_procs[i].ppid;
+    buf[count].state = sched_task_state(g_procs[i].task_index);
+    buf[count].priority = sched_task_priority(g_procs[i].task_index);
+    buf[count].flags = sched_task_flags(g_procs[i].task_index);
+    buf[count].exit_status = g_procs[i].exit_status;
+    proc_copy_name(buf[count].name, g_procs[i].name);
+    count++;
+  }
+
+  return count;
+}
+
