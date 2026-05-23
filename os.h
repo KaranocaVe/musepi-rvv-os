@@ -5,6 +5,7 @@
 #include <stddef.h>
 
 #include "platform.h"
+#include "prog_image.h"
 #include "riscv.h"
 #include "types.h"
 
@@ -44,6 +45,74 @@ extern void kmalloc_fragmentation_test(void);
 
 // 任务管理。
 typedef void (*task_entry_t)(void);
+typedef void (*task_pc_entry_t)(void);
+
+#define MAX_TASKS 16
+#define PROC_MAX_ARGS 8
+#define PROC_ARG_BYTES 128
+#define PROC_NAME_MAX 16
+#define PROC_MAX_FDS 16
+#define MEMFS_MAX_INODES 128
+#define MEMFS_NAME_MAX 27
+#define MEMFS_PATH_MAX 128
+// memfs 现在同时承载小型数据文件和内嵌用户程序镜像，单文件上限需要覆盖
+// 可执行镜像体积，而不仅是演示用文本文件。
+#define MEMFS_FILE_MAX_SIZE 32768
+
+enum proc_state {
+  PROC_STATE_UNUSED = 0,
+  PROC_STATE_READY = 1,
+  PROC_STATE_RUNNING = 2,
+  PROC_STATE_BLOCKED = 3,
+  PROC_STATE_ZOMBIE = 4,
+};
+
+enum proc_fd_type {
+  PROC_FD_NONE = 0,
+  PROC_FD_STDIN = 1,
+  PROC_FD_STDOUT = 2,
+  PROC_FD_STDERR = 3,
+  PROC_FD_MEMFS = 4,
+};
+
+enum memfs_inode_type {
+  MEMFS_TYPE_FILE = 1,
+  MEMFS_TYPE_DIR = 2,
+};
+
+enum open_flags {
+  O_RDONLY = 0,
+  O_WRONLY = 1,
+  O_RDWR = 2,
+  O_CREATE = 0x100,
+  O_TRUNC = 0x200,
+};
+
+enum seek_whence {
+  SEEK_SET = 0,
+  SEEK_CUR = 1,
+  SEEK_END = 2,
+};
+
+struct stat {
+  int type;
+  int size;
+};
+
+struct dirent {
+  int type;
+  char name[MEMFS_NAME_MAX + 1];
+};
+
+struct proc_info {
+  int pid;
+  int ppid;
+  int state;
+  int priority;
+  uint32_t flags;
+  int exit_status;
+  char name[PROC_NAME_MAX];
+};
 
 // 标记前台任务。只有前台任务可以通过 read 系统调用消费键盘输入。
 #define TASK_FLAG_FOREGROUND 1U
@@ -140,6 +209,13 @@ extern void sched_get_scheduler_stats(struct scheduler_stats *stats);
 extern int sched_get_task_stats(int task_id, struct task_stats *stats);
 extern int sched_get_task_snapshot(int task_id,
                                    struct sched_task_snapshot *snapshot);
+extern int sched_current_task_index(void);
+extern int sched_task_state(int task_index);
+extern int sched_task_priority(int task_index);
+extern uint32_t sched_task_flags(int task_index);
+extern int sched_set_task_state(int task_index, int state);
+extern int sched_wake_task(int task_index);
+extern int sched_reap_task(int task_index);
 extern void schedule(void);
 #ifdef CONFIG_RVV
 extern int sched_rvv_context_enabled(void);
@@ -152,9 +228,96 @@ extern int sched_rvv_context_corruption_mode(void);
 extern int task_create(task_entry_t entry, uint32_t priority);
 extern int task_create_with_flags(task_entry_t entry, uint32_t priority,
                                   uint32_t flags);
+extern int task_create_slot_with_flags(task_entry_t entry, uint32_t priority,
+                                       uint32_t flags);
+extern int task_create_slot_from_pc(reg_t entry_pc, uint32_t priority,
+                                    uint32_t flags);
 extern int task_current_is_foreground(void);
 extern void task_yield(void);
 extern void task_delay(volatile int count);
+
+// 进程与调度联动。
+extern void proc_init(void);
+extern void proc_init_hart(void);
+extern int proc_register_current(const char *name, uint32_t flags);
+extern int proc_spawn(task_entry_t entry, const char *name, uint32_t priority,
+                      uint32_t flags, int parent_pid, int argc,
+                      const char *const argv[]);
+extern int proc_spawn_image(const char *path, const char *name,
+                            uint32_t priority, uint32_t flags, int parent_pid,
+                            int argc, const char *const argv[]);
+extern void proc_task_bootstrap(int task_index);
+extern void proc_task_return(void);
+extern void proc_on_task_run(int task_index);
+extern void proc_on_task_stop(int task_index);
+extern int proc_prepare_schedule(int hart, int previous_task_index);
+extern void proc_on_task_exit(int task_index, int exit_status);
+extern int proc_current_pid(void);
+extern int proc_current_ppid(void);
+extern int proc_current_task_index(void);
+extern int proc_current_is_foreground(void);
+extern int proc_current_argc(void);
+extern int proc_current_getarg(int index, char *buf, uint32_t cap);
+extern int proc_waitpid(int pid, int *status);
+extern int proc_kill(int pid);
+extern void proc_exit_current(int status);
+extern int proc_list(struct proc_info *buf, int max_count);
+extern int proc_fd_read(int fd, char *buf, uint32_t count);
+extern int proc_fd_write(int fd, const char *buf, uint32_t count);
+extern int proc_fd_open(const char *path, int flags);
+extern int proc_fd_close(int fd);
+extern int proc_fd_lseek(int fd, int offset, int whence);
+extern int proc_fd_readdir(int fd, struct dirent *out);
+extern int proc_chdir(const char *path);
+extern int proc_getcwd(char *buf, uint32_t cap);
+extern void proc_notify_stdin_ready(void);
+extern int proc_try_exit_killed_current(void);
+
+// 供调度器和系统调用层使用的进程/任务查询。
+extern int proc_pick_task_to_run_locked(void);
+extern int proc_task_state_locked(int task_index);
+extern int proc_task_pid_locked(int task_index);
+extern int proc_task_should_run_locked(int task_index);
+extern int proc_find_runnable_foreground_locked(void);
+extern void proc_mark_ready_locked(int task_index);
+extern void proc_mark_running_locked(int task_index);
+extern void proc_mark_blocked_locked(int task_index);
+extern void proc_maybe_reap_killed_locked(int task_index);
+extern int proc_find_zombie_child_locked(int parent_pid, int target_pid,
+                                         int *child_task_index);
+extern int proc_find_waitable_child_locked(int parent_pid, int target_pid);
+extern int proc_parent_pid_locked(int task_index);
+extern int proc_is_shell_pid(int pid);
+extern int proc_task_cwd_locked(int task_index);
+extern void proc_set_task_cwd_locked(int task_index, int inode_index);
+extern void proc_reset_runtime_state_locked(void);
+extern void proc_copy_task_name_locked(int task_index, char *buf,
+                                       uint32_t cap);
+extern void proc_set_task_image_owned(int task_index, void *image_allocation);
+
+// 内存文件系统。
+extern void memfs_init(void);
+extern int memfs_open_at(int cwd_inode, const char *path, int flags);
+extern int memfs_mkdir_at(int cwd_inode, const char *path);
+extern int memfs_unlink_at(int cwd_inode, const char *path);
+extern int memfs_chdir_at(int cwd_inode, const char *path, int *out_inode);
+extern int memfs_stat_at(int cwd_inode, const char *path, struct stat *out);
+extern int memfs_stat_inode(int inode_index, struct stat *out);
+extern int memfs_format_path(int cwd_inode, char *buf, uint32_t cap);
+extern int memfs_file_read(int inode_index, int *offset, char *buf,
+                           uint32_t count);
+extern int memfs_file_write(int inode_index, int *offset, const char *buf,
+                            uint32_t count, int truncate_on_first_write);
+extern int memfs_dir_readdir(int inode_index, int *offset, struct dirent *out);
+extern int memfs_is_dir(int inode_index);
+extern int memfs_write_file_at(int cwd_inode, const char *path, const void *buf,
+                               uint32_t count);
+
+// 用户态程序镜像与运行时注册。
+extern int user_spawn_program(const char *prog, int argc,
+                              const char *const argv[]);
+extern int user_program_create_images(void);
+extern void user_program_runtime_yield(void);
 
 // 陷入与异常。
 extern void trap_init(void);
