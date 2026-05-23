@@ -52,6 +52,7 @@ static struct spinlock g_console_lock;
 static reg_t g_console_owner = CONSOLE_NO_OWNER;
 static uint32_t g_console_depth = 0;
 static uint32_t g_console_ready = 0;
+static uint32_t g_rx_last_was_cr = 0U;
 
 // 返回环形缓冲区的下一个索引。
 static inline uint32_t rx_next_index(uint32_t index) {
@@ -101,6 +102,12 @@ static void uart_rx_drain_hardware_locked(void) {
 
     if (normalized == '\r') {
       normalized = '\n';
+      g_rx_last_was_cr = 1U;
+    } else if (normalized == '\n' && g_rx_last_was_cr != 0U) {
+      g_rx_last_was_cr = 0U;
+      continue;
+    } else {
+      g_rx_last_was_cr = 0U;
     }
 
     uart_rx_push(normalized);
@@ -145,6 +152,7 @@ void uart_init(void) {
 
   g_rx_head = 0;
   g_rx_tail = 0;
+  g_rx_last_was_cr = 0U;
 
   spinlock_init(&g_rx_lock);
   // 不写 IER。K1 上 IER 写会挂总线；RX 通过轮询路径处理。
@@ -194,6 +202,11 @@ void console_release(void) {
 
 // 直接向 UART 发送一个字符，不获取控制台锁。
 int uart_putc_raw(char ch) {
+  if (ch == '\n') {
+    while ((uart_read_reg(LSR) & LSR_TX_IDLE) == 0) {
+    }
+    uart_write_reg(THR, (uint8_t)'\r');
+  }
   while ((uart_read_reg(LSR) & LSR_TX_IDLE) == 0) {
   }
   uart_write_reg(THR, (uint8_t)ch);
@@ -264,4 +277,5 @@ void uart_isr(void) {
   spin_lock(&g_rx_lock);
   uart_rx_drain_hardware_locked();
   spin_unlock(&g_rx_lock);
+  proc_notify_stdin_ready();
 }
