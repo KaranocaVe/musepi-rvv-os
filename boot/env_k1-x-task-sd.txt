@@ -31,14 +31,14 @@ musepi_elf_path=musepi/os.elf
 musepi_bin_path=musepi/os.bin
 musepi_dtb_path=spacemit/musepi/k1-x_MUSE-Pi-Pro.dtb
 
-md_words=8
-musepi_show_kernel=setenv musepi_kernel_size ${filesize}; echo "MusePiOS image @ ${elf_image_addr_r} size=${musepi_kernel_size}"; md.l ${elf_image_addr_r} ${md_words}
-musepi_show_dtb=echo "MusePiOS dtb @ ${dtb_addr} size=${filesize}"; fdt addr ${dtb_addr}; fdt header; md.l ${dtb_addr} 4
-musepi_load_elf=echo "Loading MusePiOS ELF..."; ext4load ${musepi_bootfs_iface} ${musepi_bootfs_devnum}:${musepi_bootfs_part} ${elf_image_addr_r} ${musepi_elf_path}
-musepi_load_bin=echo "Loading MusePiOS BIN..."; ext4load ${musepi_bootfs_iface} ${musepi_bootfs_devnum}:${musepi_bootfs_part} ${kernel_addr_r} ${musepi_bin_path}
-musepi_load_dtb=echo "Loading MusePiOS DTB..."; ext4load ${musepi_bootfs_iface} ${musepi_bootfs_devnum}:${musepi_bootfs_part} ${dtb_addr} ${musepi_dtb_path}
-musepi_boot=echo "Boot MusePiOS BIN from SD"; run commonargs; run musepi_load_bin; run musepi_show_kernel; run musepi_load_dtb; run musepi_show_dtb; bootmusepi ${kernel_addr_r} ${musepi_kernel_size} ${dtb_addr}
-musepi_bootelf=echo "Boot MusePiOS ELF from SD"; run commonargs; run musepi_load_elf; run musepi_show_kernel; echo ">>> calling bootelf"; bootelf -p ${elf_image_addr_r}
+musepi_show_kernel=setenv musepi_kernel_size ${filesize}
+musepi_show_dtb=fdt addr ${dtb_addr}
+musepi_load_elf=ext4load ${musepi_bootfs_iface} ${musepi_bootfs_devnum}:${musepi_bootfs_part} ${elf_image_addr_r} ${musepi_elf_path}
+musepi_load_bin=ext4load ${musepi_bootfs_iface} ${musepi_bootfs_devnum}:${musepi_bootfs_part} ${kernel_addr_r} ${musepi_bin_path}
+musepi_load_dtb=ext4load ${musepi_bootfs_iface} ${musepi_bootfs_devnum}:${musepi_bootfs_part} ${dtb_addr} ${musepi_dtb_path}
+musepi_stop_watchdogs=wdt dev PMIC_WDT; wdt stop; wdt dev watchdog@D4080000; wdt stop
+musepi_boot=run commonargs; run musepi_stop_watchdogs; run musepi_load_bin; run musepi_show_kernel; run musepi_load_dtb; run musepi_show_dtb; bootmusepi ${kernel_addr_r} ${musepi_kernel_size} ${dtb_addr}
+musepi_bootelf=run commonargs; run musepi_stop_watchdogs; run musepi_load_elf; run musepi_show_kernel; bootelf -p ${elf_image_addr_r}
 
 autoboot=run musepi_bootelf
 mmc_boot=run musepi_bootelf

@@ -5,8 +5,8 @@ TIMER_VERBOSE_TICKS ?= n
 TASK_PROFILE ?= qemu-k1-aligned-int
 TASK_BENCH_WARMUP ?= 1
 TASK_BENCH_SAMPLES ?= 5
-# 默认走 benchmark-first；显式传 TASK_USER_MODE=legacy 才保留交互提示。
-TASK_USER_MODE ?= benchmark
+# 默认进入 shell；其余模式保留给专用验证入口。
+TASK_USER_MODE ?= shell
 TASK_SCHED_POLICY ?= baseline
 RVV_DEFAULT := n
 
@@ -150,9 +150,12 @@ SRCS_ASM = \
 SRCS_C = \
 	kernel.c \
 	uart.c \
+	format.c \
 	printf.c \
 	page.c \
 	sched.c \
+	proc.c \
+	memfs.c \
 	trap.c \
 	plic.c \
 	lock.c \
@@ -163,11 +166,20 @@ SRCS_C = \
 	hpc_emit.c \
 	userlib.c \
 	user_rvv.c \
+	user_programs.c \
 	user.c \
 
 OBJS_ASM := $(addprefix ${OUTPUT_PATH}/, $(patsubst %.S, %.o, ${SRCS_ASM}))
 OBJS_C   := $(addprefix ${OUTPUT_PATH}/, $(patsubst %.c, %.o, ${SRCS_C}))
-OBJS = ${OBJS_ASM} ${OBJS_C}
+USERPROG_NAMES := echo spin cat writefile bench
+USERPROG_OUTPUT_DIR := $(OUTPUT_PATH)/userprog
+USERPROG_EMBED_DIR := $(OUTPUT_PATH)/embed
+USERPROG_ELFS := $(addprefix $(USERPROG_OUTPUT_DIR)/,$(addsuffix .elf,$(USERPROG_NAMES)))
+USERPROG_IMGS := $(addprefix $(USERPROG_OUTPUT_DIR)/,$(addsuffix .img,$(USERPROG_NAMES)))
+USERPROG_BINS := $(addprefix $(USERPROG_OUTPUT_DIR)/,$(addsuffix .bin,$(USERPROG_NAMES)))
+USERPROG_EMBED_SRCS := $(addprefix $(USERPROG_EMBED_DIR)/user_,$(addsuffix .S,$(USERPROG_NAMES)))
+USERPROG_EMBED_OBJS := $(addprefix $(USERPROG_EMBED_DIR)/user_,$(addsuffix .o,$(USERPROG_NAMES)))
+OBJS = ${OBJS_ASM} ${OBJS_C} $(USERPROG_EMBED_OBJS)
 DEPS := $(OBJS:.o=.d)
 CONFIG_STAMP := $(OUTPUT_PATH)/.build-config
 CONFIG_STAMP_TMP := $(OUTPUT_PATH)/.build-config.tmp
@@ -204,7 +216,12 @@ K1_BUILD_DOCKERFILE ?= ./build/docker/Dockerfile.k1-cross
 K1_BUILD_DOCKER_WORKDIR ?= $(abspath .)
 UBOOT_K1_DOCKER_SCRIPT ?= ./build/docker/uboot-k1/build-uboot-k1.sh
 
+ifeq ($(PLATFORM),k1)
+# K1 的主交付物是可写卡的 SD 镜像；无显式目标时默认直接打包镜像。
+.DEFAULT_GOAL := package-k1-sd-image
+else
 .DEFAULT_GOAL := all
+endif
 all: ${OUTPUT_PATH} ${ELF}
 
 .PHONY: FORCE
@@ -248,15 +265,51 @@ ${ELF}: $(CONFIG_STAMP) ${OBJS}
 	${LD} ${CFLAGS} ${LDFLAGS} -o ${ELF} ${OBJS}
 	${OBJCOPY} -O binary ${ELF} ${BIN}
 
+$(USERPROG_OUTPUT_DIR) $(USERPROG_EMBED_DIR):
+	@${MKDIR} $@
+
+$(USERPROG_OUTPUT_DIR)/%.elf: userprog_%.c userprog_runtime.c userlib.c usys.S format.c userprog.ld $(CONFIG_STAMP) | $(USERPROG_OUTPUT_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 -c -o "$(USERPROG_OUTPUT_DIR)/$*.main.o" "userprog_$*.c"
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 -c -o "$(USERPROG_OUTPUT_DIR)/runtime.o" userprog_runtime.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 -c -o "$(USERPROG_OUTPUT_DIR)/userlib.o" userlib.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 -c -o "$(USERPROG_OUTPUT_DIR)/format.o" format.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 -c -o "$(USERPROG_OUTPUT_DIR)/usys.o" usys.S
+	$(LD) $(CFLAGS) -Wl,--gc-sections -nostdlib -Wl,-T,$(abspath userprog.ld) -o "$@" \
+		"$(USERPROG_OUTPUT_DIR)/$*.main.o" \
+		"$(USERPROG_OUTPUT_DIR)/runtime.o" \
+		"$(USERPROG_OUTPUT_DIR)/userlib.o" \
+		"$(USERPROG_OUTPUT_DIR)/format.o" \
+		"$(USERPROG_OUTPUT_DIR)/usys.o"
+
+$(USERPROG_OUTPUT_DIR)/%.bin: $(USERPROG_OUTPUT_DIR)/%.elf | $(USERPROG_OUTPUT_DIR)
+	$(OBJCOPY) -O binary --only-section=.text --only-section=.rodata --only-section=.data "$<" "$@"
+
+$(USERPROG_OUTPUT_DIR)/%.img: $(USERPROG_OUTPUT_DIR)/%.elf $(USERPROG_OUTPUT_DIR)/%.bin | $(USERPROG_OUTPUT_DIR)
+	python3 ./tools/build_user_program_image.py \
+		--elf "$<" \
+		--text-bin "$(USERPROG_OUTPUT_DIR)/$*.bin" \
+		--llvm-readelf "$(LLVM_READELF)" \
+		--out "$@"
+
+$(USERPROG_EMBED_DIR)/user_%.S: $(USERPROG_OUTPUT_DIR)/%.img | $(USERPROG_EMBED_DIR)
+	@printf '%s\n' \
+		'.section .rodata' \
+		'.balign 8' \
+		'.global g_userprog_$*_image' \
+		'.global g_userprog_$*_image_end' \
+		'g_userprog_$*_image:' \
+		'.incbin "$(abspath $(USERPROG_OUTPUT_DIR)/$*.img)"' \
+		'g_userprog_$*_image_end:' \
+		> "$@"
+
+$(USERPROG_EMBED_DIR)/user_%.o: $(USERPROG_EMBED_DIR)/user_%.S | $(USERPROG_EMBED_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o "$@" "$<"
+
 ${OUTPUT_PATH}/%.o : %.c $(CONFIG_STAMP) | ${OUTPUT_PATH}
-	@if [ "$<" -nt "$@" ] || [ "$(CONFIG_STAMP)" -nt "$@" ]; then \
-		$(CC) $(CPPFLAGS) $(CFLAGS) -c -o "$@" "$<"; \
-	fi
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o "$@" "$<"
 
 ${OUTPUT_PATH}/%.o : %.S $(CONFIG_STAMP) | ${OUTPUT_PATH}
-	@if [ "$<" -nt "$@" ] || [ "$(CONFIG_STAMP)" -nt "$@" ]; then \
-		$(CC) $(CPPFLAGS) $(CFLAGS) -c -o "$@" "$<"; \
-	fi
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o "$@" "$<"
 
 ifeq ($(RVV),y)
 # 只把显式使用 RVV 指令的文件编译成带 V 扩展目标；其余 supervisor 代码保留

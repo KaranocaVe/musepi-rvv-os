@@ -15,44 +15,30 @@ static int sys_gethid(unsigned int *ptr_hid) {
   return 0;
 }
 
-// 将用户缓冲区内容写到控制台，返回实际写出的字节数。
-static int sys_write(const char *buf, uint32_t count) {
-  uint32_t written = 0;
+static int sys_getpid(void) { return proc_current_pid(); }
 
+static int sys_getppid(void) { return proc_current_ppid(); }
+
+// 将用户缓冲区内容写到目标 fd。
+static int sys_write(int fd, const char *buf, uint32_t count) {
   if (buf == NULL) {
     return -1;
   }
-
   if (count > SYS_WRITE_MAX) {
     count = SYS_WRITE_MAX;
   }
-
-  // 所有用户输出都经过同一把控制台锁，避免多 hart 字符级交织。
-  console_acquire();
-  for (written = 0; written < count; written++) {
-    uart_putc_raw(buf[written]);
-  }
-  console_release();
-
-  return (int)written;
+  return proc_fd_write(fd, buf, count);
 }
 
-// 从全局 UART 输入缓冲读取数据；只有前台任务可以读取。
-static int sys_read(char *buf, uint32_t count) {
+// 从目标 fd 读取数据。
+static int sys_read(int fd, char *buf, uint32_t count) {
   if (buf == NULL) {
     return -1;
   }
-
-  // 固定前台任务模型：只有前台任务可以消费全局键盘输入。
-  if (!task_current_is_foreground()) {
-    return -1;
-  }
-
   if (count > SYS_READ_MAX) {
     count = SYS_READ_MAX;
   }
-
-  return uart_read(buf, count);
+  return proc_fd_read(fd, buf, count);
 }
 
 // 读取 cycle 计数器，供用户态做性能计时。
@@ -79,6 +65,8 @@ static int sys_sched_set_policy(int policy) {
 
   return sched_set_policy((enum sched_policy)policy);
 }
+
+static int sys_sched_get_policy(void) { return (int)sched_get_policy(); }
 
 static int sys_sched_get_stats(struct hpc_stats *stats) {
   struct scheduler_stats kernel_stats;
@@ -135,6 +123,73 @@ static int sys_sched_get_task_stats(int task_id, struct hpc_task_stats *stats) {
   return 0;
 }
 
+static int sys_open(const char *path, int flags) {
+  return proc_fd_open(path, flags);
+}
+
+static int sys_close(int fd) { return proc_fd_close(fd); }
+
+static int sys_lseek(int fd, int offset, int whence) {
+  return proc_fd_lseek(fd, offset, whence);
+}
+
+static int sys_mkdir(const char *path) {
+  int task = sched_current_task_index();
+  int cwd = task >= 0 ? proc_task_cwd_locked(task) : 0;
+
+  return memfs_mkdir_at(cwd, path);
+}
+
+static int sys_unlink(const char *path) {
+  int task = sched_current_task_index();
+  int cwd = task >= 0 ? proc_task_cwd_locked(task) : 0;
+
+  return memfs_unlink_at(cwd, path);
+}
+
+static int sys_chdir(const char *path) { return proc_chdir(path); }
+
+static int sys_getcwd(char *buf, uint32_t cap) { return proc_getcwd(buf, cap); }
+
+static int sys_readdir(int fd, struct dirent *out) {
+  return proc_fd_readdir(fd, out);
+}
+
+static int sys_stat(const char *path, struct stat *out) {
+  int task = sched_current_task_index();
+  int cwd = task >= 0 ? proc_task_cwd_locked(task) : 0;
+
+  return memfs_stat_at(cwd, path, out);
+}
+
+static int sys_spawn(const char *prog, int argc, const char *const argv[]) {
+  return user_spawn_program(prog, argc, argv);
+}
+
+static int sys_exit(int status) {
+  proc_exit_current(status);
+  return 0;
+}
+
+static int sys_waitpid(int pid, int *status) { return proc_waitpid(pid, status); }
+
+static int sys_kill(int pid) { return proc_kill(pid); }
+
+static int sys_ps(struct proc_info *buf, int max_count) {
+  return proc_list(buf, max_count);
+}
+
+static int sys_proc_argc(void) { return proc_current_argc(); }
+
+static int sys_proc_getarg(int index, char *buf, uint32_t cap) {
+  return proc_current_getarg(index, buf, cap);
+}
+
+static int sys_yield(void) {
+  task_yield();
+  return 0;
+}
+
 // 根据保存在上下文中的系统调用号分发，并把返回值写回 a0。
 void do_syscall(struct context *cxt) {
   uint32_t syscall_num;
@@ -149,11 +204,17 @@ void do_syscall(struct context *cxt) {
   case SYS_gethid:
     cxt->a0 = (reg_t)sys_gethid((unsigned int *)cxt->a0);
     break;
+  case SYS_getpid:
+    cxt->a0 = (reg_t)sys_getpid();
+    break;
+  case SYS_getppid:
+    cxt->a0 = (reg_t)sys_getppid();
+    break;
   case SYS_write:
-    cxt->a0 = (reg_t)sys_write((const char *)cxt->a0, cxt->a1);
+    cxt->a0 = (reg_t)sys_write((int)cxt->a0, (const char *)cxt->a1, cxt->a2);
     break;
   case SYS_read:
-    cxt->a0 = (reg_t)sys_read((char *)cxt->a0, cxt->a1);
+    cxt->a0 = (reg_t)sys_read((int)cxt->a0, (char *)cxt->a1, cxt->a2);
     break;
   case SYS_getcycle:
     cxt->a0 = (reg_t)sys_getcycle();
@@ -170,9 +231,66 @@ void do_syscall(struct context *cxt) {
   case SYS_sched_get_stats:
     cxt->a0 = (reg_t)sys_sched_get_stats((struct hpc_stats *)cxt->a0);
     break;
+  case SYS_sched_get_policy:
+    cxt->a0 = (reg_t)sys_sched_get_policy();
+    break;
   case SYS_sched_get_task_stats:
     cxt->a0 = (reg_t)sys_sched_get_task_stats(
         (int)cxt->a0, (struct hpc_task_stats *)cxt->a1);
+    break;
+  case SYS_open:
+    cxt->a0 = (reg_t)sys_open((const char *)cxt->a0, (int)cxt->a1);
+    break;
+  case SYS_close:
+    cxt->a0 = (reg_t)sys_close((int)cxt->a0);
+    break;
+  case SYS_lseek:
+    cxt->a0 = (reg_t)sys_lseek((int)cxt->a0, (int)cxt->a1, (int)cxt->a2);
+    break;
+  case SYS_mkdir:
+    cxt->a0 = (reg_t)sys_mkdir((const char *)cxt->a0);
+    break;
+  case SYS_unlink:
+    cxt->a0 = (reg_t)sys_unlink((const char *)cxt->a0);
+    break;
+  case SYS_chdir:
+    cxt->a0 = (reg_t)sys_chdir((const char *)cxt->a0);
+    break;
+  case SYS_getcwd:
+    cxt->a0 = (reg_t)sys_getcwd((char *)cxt->a0, (uint32_t)cxt->a1);
+    break;
+  case SYS_readdir:
+    cxt->a0 = (reg_t)sys_readdir((int)cxt->a0, (struct dirent *)cxt->a1);
+    break;
+  case SYS_stat:
+    cxt->a0 = (reg_t)sys_stat((const char *)cxt->a0, (struct stat *)cxt->a1);
+    break;
+  case SYS_spawn:
+    cxt->a0 =
+        (reg_t)sys_spawn((const char *)cxt->a0, (int)cxt->a1,
+                         (const char *const *)cxt->a2);
+    break;
+  case SYS_exit:
+    cxt->a0 = (reg_t)sys_exit((int)cxt->a0);
+    break;
+  case SYS_waitpid:
+    cxt->a0 = (reg_t)sys_waitpid((int)cxt->a0, (int *)cxt->a1);
+    break;
+  case SYS_kill:
+    cxt->a0 = (reg_t)sys_kill((int)cxt->a0);
+    break;
+  case SYS_ps:
+    cxt->a0 = (reg_t)sys_ps((struct proc_info *)cxt->a0, (int)cxt->a1);
+    break;
+  case SYS_proc_argc:
+    cxt->a0 = (reg_t)sys_proc_argc();
+    break;
+  case SYS_proc_getarg:
+    cxt->a0 =
+        (reg_t)sys_proc_getarg((int)cxt->a0, (char *)cxt->a1, (uint32_t)cxt->a2);
+    break;
+  case SYS_yield:
+    cxt->a0 = (reg_t)sys_yield();
     break;
   default:
     kprintf("Unknown syscall no: %d\n", (int)syscall_num);
