@@ -22,7 +22,7 @@ static void scan_unread_char(char ch) {
   g_scan_has_pushback = 1;
 }
 
-// 阻塞式读取一个字符；read 返回 0 时短暂等待后重试。
+// 阻塞式读取一个字符；内核负责在 stdin 无数据时挂起并在串口到达后唤醒。
 static int read_char_blocking(char *out) {
   int n;
 
@@ -36,14 +36,8 @@ static int read_char_blocking(char *out) {
     return 1;
   }
 
-  // read() 无数据时返回 0；用户态库用短暂 nop 等待模拟阻塞输入。
   do {
-    n = read(out, 1U);
-    if (n == 0) {
-      for (volatile int i = 0; i < 1000; i++) {
-        asm volatile("nop");
-      }
-    }
+    n = read(0, out, 1U);
   } while (n == 0);
 
   return n;
@@ -179,8 +173,74 @@ int printf(const char *fmt, ...) {
   }
 
   // 用户态 printf 不直接访问 UART，统一经 write 系统调用进入内核。
-  (void)write(buf, count);
+  (void)write(1, buf, count);
   return len;
+}
+
+int puts(const char *s) {
+  int len = 0;
+  char buf[USER_PRINTF_BUFFER_SIZE];
+
+  if (s == NULL) {
+    return -1;
+  }
+  while (s[len] != '\0') {
+    len++;
+  }
+  if ((unsigned int)len + 1U >= sizeof(buf)) {
+    if (write(1, s, (unsigned int)len) < 0) {
+      return -1;
+    }
+    return write(1, "\n", 1U);
+  }
+  for (int i = 0; i < len; i++) {
+    buf[i] = s[i];
+  }
+  buf[len] = '\n';
+  if (write(1, buf, (unsigned int)len + 1U) < 0) {
+    return -1;
+  }
+  return len + 1;
+}
+
+int read_line(char *buf, unsigned int cap) {
+  unsigned int len = 0;
+
+  if (buf == NULL || cap < 2U) {
+    return -1;
+  }
+
+  while (1) {
+    char ch = '\0';
+    int n = read(0, &ch, 1U);
+
+    if (n < 0) {
+      return -1;
+    }
+    if (n == 0) {
+      continue;
+    }
+
+    if (ch == '\r') {
+      continue;
+    }
+    if (ch == '\b' || ch == 0x7f) {
+      if (len > 0U) {
+        len--;
+        (void)write(1, "\b \b", 3U);
+      }
+      continue;
+    }
+    if (ch == '\n') {
+      (void)write(1, "\n", 1U);
+      buf[len] = '\0';
+      return (int)len;
+    }
+    if (len + 1U < cap) {
+      buf[len++] = ch;
+      (void)write(1, &ch, 1U);
+    }
+  }
 }
 
 // 用户态读取 cycle 的轻量封装，便于后续 benchmark 代码统一调用。
