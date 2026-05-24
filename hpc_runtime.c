@@ -18,6 +18,8 @@ struct hpc_runtime_state {
   volatile uint32_t ready_workers;
   volatile uint32_t worker_limit;
   volatile uint32_t shutdown;
+  volatile uint32_t started_workers;
+  volatile uint32_t running_workers;
   volatile int dispatch_next;
   volatile int dispatch_end;
   volatile int dispatch_grain;
@@ -101,6 +103,14 @@ int hpc_runtime_wait_until_ready(void) {
   }
 
   return g_hpc_runtime.ready_workers >= want ? 0 : -1;
+}
+
+int hpc_runtime_wait_until_stopped(void) {
+  while (g_hpc_runtime.started_workers != 0U &&
+         g_hpc_runtime.running_workers != 0U) {
+    hpc_cpu_relax(HPC_WORKER_POLL_DELAY);
+  }
+  return 0;
 }
 
 static void hpc_run_chunk_inline(int worker_id) {
@@ -232,6 +242,8 @@ void hpc_worker_loop(int worker_id) {
     }
   }
 
+  __sync_fetch_and_add(&g_hpc_runtime.started_workers, 1U);
+  __sync_fetch_and_add(&g_hpc_runtime.running_workers, 1U);
   g_hpc_runtime.slots[worker_id].ready = 1U;
   __sync_fetch_and_add(&g_hpc_runtime.ready_workers, 1U);
   while (g_hpc_runtime.shutdown == 0U) {
@@ -250,5 +262,6 @@ void hpc_worker_loop(int worker_id) {
   }
 
   g_hpc_runtime.slots[worker_id].ready = 0U;
+  __sync_fetch_and_sub(&g_hpc_runtime.running_workers, 1U);
   proc_exit(0);
 }
