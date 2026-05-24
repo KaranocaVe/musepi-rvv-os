@@ -28,6 +28,14 @@ struct hpc_runtime_state {
 
 static struct hpc_runtime_state g_hpc_runtime;
 
+static void hpc_zero(void *ptr, size_t size) {
+  uint8_t *bytes = (uint8_t *)ptr;
+
+  for (size_t i = 0; i < size; i++) {
+    bytes[i] = 0;
+  }
+}
+
 static void hpc_cpu_relax(int count) {
   while (count-- > 0) {
     asm volatile("nop");
@@ -50,6 +58,15 @@ static int hpc_clamp_workers(void) {
   }
 
   return workers;
+}
+
+void hpc_runtime_reset(void) {
+  hpc_zero(&g_hpc_runtime, sizeof(g_hpc_runtime));
+}
+
+void hpc_runtime_request_shutdown(void) {
+  g_hpc_runtime.shutdown = 1U;
+  hpc_store_fence();
 }
 
 int hpc_runtime_worker_count(void) {
@@ -231,4 +248,7 @@ void hpc_worker_loop(int worker_id) {
 
     hpc_cpu_relax(HPC_WORKER_POLL_DELAY);
   }
+
+  g_hpc_runtime.slots[worker_id].ready = 0U;
+  proc_exit(0);
 }
