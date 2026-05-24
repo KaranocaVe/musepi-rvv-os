@@ -402,7 +402,8 @@ int proc_spawn_image(const char *path, const char *name, uint32_t priority,
   struct stat st;
   int current_proc_index;
   int cwd_inode = 0;
-  int fd;
+  int inode_index;
+  int offset = 0;
   int task_index;
   int proc_index;
   int file_size;
@@ -421,14 +422,13 @@ int proc_spawn_image(const char *path, const char *name, uint32_t priority,
     return -1;
   }
 
-  fd = proc_fd_open(path, O_RDONLY);
-  if (fd < 0) {
+  inode_index = memfs_open_at(cwd_inode, path, O_RDONLY);
+  if (inode_index < 0 || memfs_is_dir(inode_index)) {
     return -1;
   }
 
-  file_size = proc_fd_read(fd, header_buf, sizeof(header_buf));
+  file_size = memfs_file_read(inode_index, &offset, header_buf, sizeof(header_buf));
   if (file_size != (int)sizeof(header)) {
-    (void)proc_fd_close(fd);
     return -1;
   }
   for (size_t i = 0; i < sizeof(header); i++) {
@@ -436,13 +436,11 @@ int proc_spawn_image(const char *path, const char *name, uint32_t priority,
   }
   file_size = st.size;
   if (proc_validate_program_image(&header, (uint32_t)file_size) != 0) {
-    (void)proc_fd_close(fd);
     return -1;
   }
 
   image_allocation = kmalloc((size_t)header.memory_size);
   if (image_allocation == NULL) {
-    (void)proc_fd_close(fd);
     return -1;
   }
   for (uint32_t i = 0; i < header.memory_size; i++) {
@@ -452,23 +450,17 @@ int proc_spawn_image(const char *path, const char *name, uint32_t priority,
   {
     uint32_t total = 0U;
 
-    if (proc_fd_lseek(fd, (int)sizeof(header), SEEK_SET) < 0) {
-      (void)proc_fd_close(fd);
-      kfree(image_allocation);
-      return -1;
-    }
+    offset = (int)sizeof(header);
     while (total < header.image_size) {
-      int n = proc_fd_read(fd, &image_allocation[total],
-                           proc_min_u32(128U, header.image_size - total));
+      int n = memfs_file_read(inode_index, &offset, &image_allocation[total],
+                              proc_min_u32(128U, header.image_size - total));
 
       if (n <= 0) {
-        (void)proc_fd_close(fd);
         kfree(image_allocation);
         return -1;
       }
       total += (uint32_t)n;
     }
-    (void)proc_fd_close(fd);
   }
 
   asm volatile("fence.i" ::: "memory");

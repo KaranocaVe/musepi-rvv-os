@@ -190,6 +190,12 @@ static int sys_yield(void) {
   return 0;
 }
 
+static int sys_hpc_run_service(void) { return hpc_service_run(); }
+
+static int sys_schedcmp_run_service(void) {
+  return sched_compare_service_run();
+}
+
 // 根据保存在上下文中的系统调用号分发，并把返回值写回 a0。
 void do_syscall(struct context *cxt) {
   uint32_t syscall_num;
@@ -291,6 +297,12 @@ void do_syscall(struct context *cxt) {
     break;
   case SYS_yield:
     cxt->a0 = (reg_t)sys_yield();
+    break;
+  case SYS_hpc_run_service:
+    cxt->a0 = (reg_t)sys_hpc_run_service();
+    break;
+  case SYS_schedcmp_run_service:
+    cxt->a0 = (reg_t)sys_schedcmp_run_service();
     break;
   default:
     kprintf("Unknown syscall no: %d\n", (int)syscall_num);

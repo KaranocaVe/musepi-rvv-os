@@ -206,4 +206,18 @@ hpc_get_task_stats:
 	ecall
 	ret
 
+	.globl hpc_run_service
+	.balign 4
+hpc_run_service:
+	li	a7, SYS_hpc_run_service
+	ecall
+	ret
+
+	.globl schedcmp_run_service
+	.balign 4
+schedcmp_run_service:
+	li	a7, SYS_schedcmp_run_service
+	ecall
+	ret
+
 	.end

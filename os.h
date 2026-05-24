@@ -318,6 +318,21 @@ extern int user_spawn_program(const char *prog, int argc,
                               const char *const argv[]);
 extern int user_program_create_images(void);
 extern void user_program_runtime_yield(void);
+extern int hpc_service_run(void);
+extern int sched_compare_service_run(void);
+extern int hpc_runtime_wait_until_stopped(void);
+extern void schedcmp_runtime_reset(void);
+extern int schedcmp_runtime_begin_phase(int policy);
+extern int schedcmp_runtime_generation(void);
+extern int schedcmp_runtime_policy(void);
+extern int schedcmp_runtime_complete(int generation, int failed);
+extern int schedcmp_runtime_completed_tasks(void);
+extern int schedcmp_runtime_total_failures(void);
+extern void schedcmp_runtime_request_shutdown(void);
+extern int schedcmp_runtime_is_shutdown(void);
+extern void schedcmp_runtime_note_task_started(void);
+extern void schedcmp_runtime_note_task_stopped(void);
+extern int schedcmp_runtime_wait_until_stopped(void);
 
 // 陷入与异常。
 extern void trap_init(void);
