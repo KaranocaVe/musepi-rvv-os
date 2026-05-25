@@ -165,8 +165,6 @@ SRCS_C = \
 	schedcmp_runtime.c \
 	hpc_bench.c \
 	hpc_emit.c \
-	hpc_service.c \
-	schedcmp_service.c \
 	userlib.c \
 	user_rvv.c \
 	user_programs.c \
@@ -272,18 +270,34 @@ ${ELF}: $(CONFIG_STAMP) ${OBJS}
 $(USERPROG_OUTPUT_DIR) $(USERPROG_EMBED_DIR):
 	@${MKDIR} $@
 
-$(USERPROG_OUTPUT_DIR)/%.elf: userprog_%.c userprog_runtime.c userlib.c usys.S format.c userprog.ld $(CONFIG_STAMP) | $(USERPROG_OUTPUT_DIR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 -c -o "$(USERPROG_OUTPUT_DIR)/$*.main.o" "userprog_$*.c"
+USERPROG_SUPPORT_COMMON := userprog_runtime.c userlib.c usys.S format.c
+USERPROG_SUPPORT_HPC := hpc_runtime.c hpc_bench.c hpc_emit.c user_rvv.c
+USERPROG_SUPPORT_SCHEDCMP := schedcmp_runtime.c user_rvv.c
+
+$(USERPROG_OUTPUT_DIR)/%.elf: userprog_%.c $(USERPROG_SUPPORT_COMMON) userprog.ld $(CONFIG_STAMP) | $(USERPROG_OUTPUT_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 $(if $(filter hpc schedcmp,$*),$(RVV_ARCH_CFLAGS),) -c -o "$(USERPROG_OUTPUT_DIR)/$*.main.o" "userprog_$*.c"
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 -c -o "$(USERPROG_OUTPUT_DIR)/runtime.o" userprog_runtime.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 -c -o "$(USERPROG_OUTPUT_DIR)/userlib.o" userlib.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 -c -o "$(USERPROG_OUTPUT_DIR)/format.o" format.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 -c -o "$(USERPROG_OUTPUT_DIR)/usys.o" usys.S
+	@if [ "$*" = "hpc" ]; then \
+		$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 $(RVV_ARCH_CFLAGS) -c -o "$(USERPROG_OUTPUT_DIR)/hpc_runtime.o" hpc_runtime.c; \
+		$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 -c -o "$(USERPROG_OUTPUT_DIR)/hpc_bench.o" hpc_bench.c; \
+		$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 -c -o "$(USERPROG_OUTPUT_DIR)/hpc_emit.o" hpc_emit.c; \
+		$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 $(RVV_ARCH_CFLAGS) -c -o "$(USERPROG_OUTPUT_DIR)/user_rvv.o" user_rvv.c; \
+	elif [ "$*" = "schedcmp" ]; then \
+		$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 -c -o "$(USERPROG_OUTPUT_DIR)/schedcmp_runtime.o" schedcmp_runtime.c; \
+		$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 -c -o "$(USERPROG_OUTPUT_DIR)/hpc_emit.o" hpc_emit.c; \
+		$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 $(RVV_ARCH_CFLAGS) -c -o "$(USERPROG_OUTPUT_DIR)/user_rvv.o" user_rvv.c; \
+	fi
 	$(LD) $(CFLAGS) -Wl,--gc-sections -nostdlib -Wl,-T,$(abspath userprog.ld) -o "$@" \
 		"$(USERPROG_OUTPUT_DIR)/$*.main.o" \
 		"$(USERPROG_OUTPUT_DIR)/runtime.o" \
 		"$(USERPROG_OUTPUT_DIR)/userlib.o" \
 		"$(USERPROG_OUTPUT_DIR)/format.o" \
-		"$(USERPROG_OUTPUT_DIR)/usys.o"
+		"$(USERPROG_OUTPUT_DIR)/usys.o" \
+		$(if $(filter hpc,$*),"$(USERPROG_OUTPUT_DIR)/hpc_runtime.o" "$(USERPROG_OUTPUT_DIR)/hpc_bench.o" "$(USERPROG_OUTPUT_DIR)/hpc_emit.o" "$(USERPROG_OUTPUT_DIR)/user_rvv.o",) \
+		$(if $(filter schedcmp,$*),"$(USERPROG_OUTPUT_DIR)/schedcmp_runtime.o" "$(USERPROG_OUTPUT_DIR)/hpc_emit.o" "$(USERPROG_OUTPUT_DIR)/user_rvv.o",)
 
 $(USERPROG_OUTPUT_DIR)/%.bin: $(USERPROG_OUTPUT_DIR)/%.elf | $(USERPROG_OUTPUT_DIR)
 	$(OBJCOPY) -O binary --only-section=.text --only-section=.rodata --only-section=.data "$<" "$@"
