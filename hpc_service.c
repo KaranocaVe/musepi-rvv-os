@@ -462,3 +462,88 @@ static int hpc_bench_validate_vecadd_parallel(void *arg) {
   return 0;
 }
 
+static int hpc_bench_prepare_saxpy(void *arg) {
+  (void)arg;
+  hpc_saxpy_prepare_inputs();
+  return 0;
+}
+
+static int hpc_bench_run_saxpy_scalar(void *arg) {
+  (void)arg;
+  saxpy_scalar_kernel_range(0, 0, HPC_SAXPY_LENGTH, &g_hpc_saxpy_scalar_job);
+  return 0;
+}
+
+static int hpc_bench_run_saxpy_rvv(void *arg) {
+  (void)arg;
+  saxpy_rvv_kernel_range(0, 0, HPC_SAXPY_LENGTH, &g_hpc_saxpy_rvv_job);
+  return 0;
+}
+
+static int hpc_bench_run_saxpy_parallel(void *arg) {
+  (void)arg;
+  if (hpc_parallel_for(0, HPC_SAXPY_LENGTH, HPC_SAXPY_GRAIN,
+                       saxpy_rvv_kernel_range,
+                       &g_hpc_saxpy_parallel_job) != 0) {
+    return -1;
+  }
+  return hpc_barrier();
+}
+
+static int hpc_bench_validate_saxpy_rvv(void *arg) {
+  (void)arg;
+  hpc_validate_i32_array(g_hpc_saxpy_rvv_out, g_hpc_saxpy_scalar_out,
+                         HPC_SAXPY_LENGTH);
+  return 0;
+}
+
+static int hpc_bench_validate_saxpy_parallel(void *arg) {
+  (void)arg;
+  hpc_validate_i32_array(g_hpc_saxpy_parallel_out, g_hpc_saxpy_scalar_out,
+                         HPC_SAXPY_LENGTH);
+  return 0;
+}
+
+static int hpc_bench_prepare_stencil(void *arg) {
+  (void)arg;
+  hpc_stencil_prepare_inputs();
+  return 0;
+}
+
+static int hpc_bench_run_stencil_scalar(void *arg) {
+  (void)arg;
+  stencil_scalar_kernel_range(0, 0, HPC_STENCIL_LENGTH,
+                              &g_hpc_stencil_scalar_job);
+  return 0;
+}
+
+static int hpc_bench_run_stencil_rvv(void *arg) {
+  (void)arg;
+  stencil_rvv_kernel_range(0, 0, HPC_STENCIL_LENGTH, &g_hpc_stencil_rvv_job);
+  return 0;
+}
+
+static int hpc_bench_run_stencil_parallel(void *arg) {
+  (void)arg;
+  if (hpc_parallel_for(0, HPC_STENCIL_LENGTH, HPC_STENCIL_GRAIN,
+                       stencil_rvv_kernel_range,
+                       &g_hpc_stencil_parallel_job) != 0) {
+    return -1;
+  }
+  return hpc_barrier();
+}
+
+static int hpc_bench_validate_stencil_rvv(void *arg) {
+  (void)arg;
+  hpc_validate_i32_array(g_hpc_stencil_rvv_out, g_hpc_stencil_scalar_out,
+                         HPC_STENCIL_LENGTH);
+  return 0;
+}
+
+static int hpc_bench_validate_stencil_parallel(void *arg) {
+  (void)arg;
+  hpc_validate_i32_array(g_hpc_stencil_parallel_out,
+                         g_hpc_stencil_scalar_out, HPC_STENCIL_LENGTH);
+  return 0;
+}
+
