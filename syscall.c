@@ -135,14 +135,26 @@ static int sys_lseek(int fd, int offset, int whence) {
 
 static int sys_mkdir(const char *path) {
   int task = sched_current_task_index();
-  int cwd = task >= 0 ? proc_task_cwd_locked(task) : 0;
+  int cwd = 0;
+
+  sched_lock();
+  if (task >= 0) {
+    cwd = proc_task_cwd_locked(task);
+  }
+  sched_unlock();
 
   return memfs_mkdir_at(cwd, path);
 }
 
 static int sys_unlink(const char *path) {
   int task = sched_current_task_index();
-  int cwd = task >= 0 ? proc_task_cwd_locked(task) : 0;
+  int cwd = 0;
+
+  sched_lock();
+  if (task >= 0) {
+    cwd = proc_task_cwd_locked(task);
+  }
+  sched_unlock();
 
   return memfs_unlink_at(cwd, path);
 }
@@ -157,13 +169,29 @@ static int sys_readdir(int fd, struct dirent *out) {
 
 static int sys_stat(const char *path, struct stat *out) {
   int task = sched_current_task_index();
-  int cwd = task >= 0 ? proc_task_cwd_locked(task) : 0;
+  int cwd = 0;
+
+  sched_lock();
+  if (task >= 0) {
+    cwd = proc_task_cwd_locked(task);
+  }
+  sched_unlock();
 
   return memfs_stat_at(cwd, path, out);
 }
 
 static int sys_spawn(const char *prog, int argc, const char *const argv[]) {
   return user_spawn_program(prog, argc, argv);
+}
+
+static int sys_spawn_self_image_offset(reg_t entry_offset, const char *name,
+                                       uint32_t priority, uint32_t flags,
+                                       int argc,
+                                       const char *const argv[]) {
+  int parent_pid = proc_current_pid();
+
+  return proc_spawn_shared_current_image_offset(entry_offset, name, priority,
+                                                flags, parent_pid, argc, argv);
 }
 
 static int sys_exit(int status) {
@@ -188,12 +216,6 @@ static int sys_proc_getarg(int index, char *buf, uint32_t cap) {
 static int sys_yield(void) {
   task_yield();
   return 0;
-}
-
-static int sys_hpc_run_service(void) { return hpc_service_run(); }
-
-static int sys_schedcmp_run_service(void) {
-  return sched_compare_service_run();
 }
 
 // 根据保存在上下文中的系统调用号分发，并把返回值写回 a0。
@@ -276,6 +298,11 @@ void do_syscall(struct context *cxt) {
         (reg_t)sys_spawn((const char *)cxt->a0, (int)cxt->a1,
                          (const char *const *)cxt->a2);
     break;
+  case SYS_spawn_self_image_offset:
+    cxt->a0 = (reg_t)sys_spawn_self_image_offset(
+        cxt->a0, (const char *)cxt->a1, (uint32_t)cxt->a2, (uint32_t)cxt->a3,
+        (int)cxt->a4, (const char *const *)cxt->a5);
+    break;
   case SYS_exit:
     cxt->a0 = (reg_t)sys_exit((int)cxt->a0);
     break;
@@ -297,12 +324,6 @@ void do_syscall(struct context *cxt) {
     break;
   case SYS_yield:
     cxt->a0 = (reg_t)sys_yield();
-    break;
-  case SYS_hpc_run_service:
-    cxt->a0 = (reg_t)sys_hpc_run_service();
-    break;
-  case SYS_schedcmp_run_service:
-    cxt->a0 = (reg_t)sys_schedcmp_run_service();
     break;
   default:
     kprintf("Unknown syscall no: %d\n", (int)syscall_num);

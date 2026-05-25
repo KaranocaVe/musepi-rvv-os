@@ -30,7 +30,6 @@
 #define SYS_stat 27
 #define SYS_sched_get_policy 28
 #define SYS_yield 29
-#define SYS_hpc_run_service 30
-#define SYS_schedcmp_run_service 31
+#define SYS_spawn_self_image_offset 30
 
 #endif // __SYSCALL_H__

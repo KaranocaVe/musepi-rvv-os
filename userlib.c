@@ -7,6 +7,19 @@
 static int g_scan_has_pushback = 0;
 static char g_scan_pushback = '\0';
 
+void *memcpy(void *dst, const void *src, unsigned int count) {
+  unsigned char *out = (unsigned char *)dst;
+  const unsigned char *in = (const unsigned char *)src;
+
+  if (dst == NULL || src == NULL) {
+    return dst;
+  }
+  for (unsigned int i = 0; i < count; i++) {
+    out[i] = in[i];
+  }
+  return dst;
+}
+
 // 判断字符是否为 scanf 需要跳过的空白字符。
 static int user_isspace(char ch) {
   return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f' ||
