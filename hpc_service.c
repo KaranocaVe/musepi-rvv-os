@@ -365,3 +365,100 @@ static void hpc_emit_kernel_result(const char *kernel, const char *variant,
       stats->scheduler_cycles, "ok");
 }
 
+static void hpc_bench_init_jobs(void) {
+  g_hpc_vecadd_scalar_job.dst = g_hpc_vecadd_scalar_out;
+  g_hpc_vecadd_scalar_job.lhs = g_hpc_vecadd_a;
+  g_hpc_vecadd_scalar_job.rhs = g_hpc_vecadd_b;
+  g_hpc_saxpy_scalar_job.dst = g_hpc_saxpy_scalar_out;
+  g_hpc_saxpy_scalar_job.x = g_hpc_saxpy_x;
+  g_hpc_saxpy_scalar_job.y = g_hpc_saxpy_y;
+  g_hpc_saxpy_scalar_job.alpha = HPC_SAXPY_ALPHA;
+  g_hpc_stencil_scalar_job.dst = g_hpc_stencil_scalar_out;
+  g_hpc_stencil_scalar_job.src = g_hpc_stencil_in;
+  g_hpc_dot_job.lhs = g_hpc_dot_a;
+  g_hpc_dot_job.rhs = g_hpc_dot_b;
+  g_hpc_dot_job.partials = g_hpc_dot_partials;
+  g_hpc_matvec_scalar_job.dst = g_hpc_matvec_scalar_out;
+  g_hpc_matvec_scalar_job.matrix = g_hpc_matvec_matrix;
+  g_hpc_matvec_scalar_job.vec = g_hpc_matvec_x;
+  g_hpc_matvec_scalar_job.cols = HPC_MATVEC_COLS;
+  g_hpc_vecadd_rvv_job.dst = g_hpc_vecadd_rvv_out;
+  g_hpc_vecadd_rvv_job.lhs = g_hpc_vecadd_a;
+  g_hpc_vecadd_rvv_job.rhs = g_hpc_vecadd_b;
+  g_hpc_vecadd_parallel_job.dst = g_hpc_vecadd_parallel_out;
+  g_hpc_vecadd_parallel_job.lhs = g_hpc_vecadd_a;
+  g_hpc_vecadd_parallel_job.rhs = g_hpc_vecadd_b;
+  g_hpc_saxpy_rvv_job.dst = g_hpc_saxpy_rvv_out;
+  g_hpc_saxpy_rvv_job.x = g_hpc_saxpy_x;
+  g_hpc_saxpy_rvv_job.y = g_hpc_saxpy_y;
+  g_hpc_saxpy_rvv_job.alpha = HPC_SAXPY_ALPHA;
+  g_hpc_saxpy_parallel_job.dst = g_hpc_saxpy_parallel_out;
+  g_hpc_saxpy_parallel_job.x = g_hpc_saxpy_x;
+  g_hpc_saxpy_parallel_job.y = g_hpc_saxpy_y;
+  g_hpc_saxpy_parallel_job.alpha = HPC_SAXPY_ALPHA;
+  g_hpc_stencil_rvv_job.dst = g_hpc_stencil_rvv_out;
+  g_hpc_stencil_rvv_job.src = g_hpc_stencil_in;
+  g_hpc_stencil_parallel_job.dst = g_hpc_stencil_parallel_out;
+  g_hpc_stencil_parallel_job.src = g_hpc_stencil_in;
+  g_hpc_matvec_rvv_job.dst = g_hpc_matvec_rvv_out;
+  g_hpc_matvec_rvv_job.matrix = g_hpc_matvec_matrix;
+  g_hpc_matvec_rvv_job.vec = g_hpc_matvec_x;
+  g_hpc_matvec_rvv_job.cols = HPC_MATVEC_COLS;
+  g_hpc_matvec_parallel_job.dst = g_hpc_matvec_parallel_out;
+  g_hpc_matvec_parallel_job.matrix = g_hpc_matvec_matrix;
+  g_hpc_matvec_parallel_job.vec = g_hpc_matvec_x;
+  g_hpc_matvec_parallel_job.cols = HPC_MATVEC_COLS;
+}
+
+static int hpc_bench_no_prepare(void *arg) {
+  (void)arg;
+  return 0;
+}
+
+static int hpc_bench_no_validate(void *arg) {
+  (void)arg;
+  return 0;
+}
+
+static int hpc_bench_prepare_vecadd(void *arg) {
+  (void)arg;
+  hpc_vecadd_prepare_inputs();
+  return 0;
+}
+
+static int hpc_bench_run_vecadd_scalar(void *arg) {
+  (void)arg;
+  vecadd_scalar_kernel_range(0, 0, HPC_VECADD_LENGTH, &g_hpc_vecadd_scalar_job);
+  return 0;
+}
+
+static int hpc_bench_run_vecadd_rvv(void *arg) {
+  (void)arg;
+  vecadd_rvv_kernel_range(0, 0, HPC_VECADD_LENGTH, &g_hpc_vecadd_rvv_job);
+  return 0;
+}
+
+static int hpc_bench_run_vecadd_parallel(void *arg) {
+  (void)arg;
+  if (hpc_parallel_for(0, HPC_VECADD_LENGTH, HPC_VECADD_GRAIN,
+                       vecadd_rvv_kernel_range,
+                       &g_hpc_vecadd_parallel_job) != 0) {
+    return -1;
+  }
+  return hpc_barrier();
+}
+
+static int hpc_bench_validate_vecadd_rvv(void *arg) {
+  (void)arg;
+  hpc_validate_i32_array(g_hpc_vecadd_rvv_out, g_hpc_vecadd_scalar_out,
+                         HPC_VECADD_LENGTH);
+  return 0;
+}
+
+static int hpc_bench_validate_vecadd_parallel(void *arg) {
+  (void)arg;
+  hpc_validate_i32_array(g_hpc_vecadd_parallel_out, g_hpc_vecadd_scalar_out,
+                         HPC_VECADD_LENGTH);
+  return 0;
+}
+
