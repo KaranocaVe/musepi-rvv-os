@@ -547,3 +547,93 @@ static int hpc_bench_validate_stencil_parallel(void *arg) {
   return 0;
 }
 
+static int hpc_bench_prepare_dot(void *arg) {
+  (void)arg;
+  hpc_dot_prepare_inputs();
+  return 0;
+}
+
+static int hpc_bench_run_dot_scalar(void *arg) {
+  (void)arg;
+  g_hpc_dot_scalar_result = dot_scalar_run(&g_hpc_dot_job);
+  return 0;
+}
+
+static int hpc_bench_run_dot_rvv(void *arg) {
+  (void)arg;
+  g_hpc_dot_rvv_result = dot_rvv_kernel_range(0, 0, HPC_DOT_LENGTH,
+                                              &g_hpc_dot_job);
+  return 0;
+}
+
+static int hpc_bench_run_dot_parallel(void *arg) {
+  (void)arg;
+  if (hpc_parallel_for(0, HPC_DOT_LENGTH, HPC_DOT_GRAIN, dot_partial_kernel,
+                       &g_hpc_dot_job) != 0) {
+    return -1;
+  }
+  if (hpc_barrier() != 0) {
+    return -1;
+  }
+  return hpc_reduce_sum_i32(g_hpc_dot_partials, hpc_runtime_worker_count(),
+                            &g_hpc_dot_parallel_result);
+}
+
+static int hpc_bench_validate_dot_rvv(void *arg) {
+  (void)arg;
+  if (g_hpc_dot_rvv_result != g_hpc_dot_scalar_result) {
+    hpc_fail();
+  }
+  return 0;
+}
+
+static int hpc_bench_validate_dot_parallel(void *arg) {
+  (void)arg;
+  if (g_hpc_dot_parallel_result != g_hpc_dot_scalar_result) {
+    hpc_fail();
+  }
+  return 0;
+}
+
+static int hpc_bench_prepare_matvec(void *arg) {
+  (void)arg;
+  hpc_matvec_prepare_inputs();
+  return 0;
+}
+
+static int hpc_bench_run_matvec_scalar(void *arg) {
+  (void)arg;
+  matvec_scalar_kernel_range(0, 0, HPC_MATVEC_ROWS, &g_hpc_matvec_scalar_job);
+  return 0;
+}
+
+static int hpc_bench_run_matvec_rvv(void *arg) {
+  (void)arg;
+  matvec_rvv_kernel_range(0, 0, HPC_MATVEC_ROWS, &g_hpc_matvec_rvv_job);
+  return 0;
+}
+
+static int hpc_bench_run_matvec_parallel(void *arg) {
+  (void)arg;
+  if (hpc_parallel_for(0, HPC_MATVEC_ROWS, HPC_MATVEC_GRAIN,
+                       matvec_rvv_kernel_range,
+                       &g_hpc_matvec_parallel_job) != 0) {
+    return -1;
+  }
+  return hpc_barrier();
+}
+
+static int hpc_bench_validate_matvec_rvv(void *arg) {
+  (void)arg;
+  hpc_validate_i32_array(g_hpc_matvec_rvv_out, g_hpc_matvec_scalar_out,
+                         HPC_MATVEC_ROWS);
+  return 0;
+}
+
+static int hpc_bench_validate_matvec_parallel(void *arg) {
+  (void)arg;
+  hpc_validate_i32_array(g_hpc_matvec_parallel_out, g_hpc_matvec_scalar_out,
+                         HPC_MATVEC_ROWS);
+  return 0;
+}
+
