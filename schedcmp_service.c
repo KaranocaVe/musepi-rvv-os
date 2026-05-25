@@ -196,3 +196,82 @@ static void task_sched_compare_scalar_l4(void) {
   proc_exit(0);
 }
 
+int sched_compare_service_run(void) {
+  static const enum sched_policy phases[SCHED_COMPARE_PHASES] = {
+      SCHED_POLICY_BASELINE,
+      SCHED_POLICY_VECTOR_AWARE,
+  };
+  static task_entry_t const compare_rvv_entries[] = {
+      task_sched_compare_rvv_a, task_sched_compare_rvv_b,
+      task_sched_compare_rvv_c, task_sched_compare_rvv_d,
+      task_sched_compare_rvv_e, task_sched_compare_rvv_f,
+      task_sched_compare_rvv_g, task_sched_compare_rvv_h,
+      task_sched_compare_rvv_i,
+  };
+  struct sched_compare_phase_result phase_results[SCHED_COMPARE_PHASES];
+
+  schedcmp_runtime_reset();
+  for (int i = 0; i < SCHED_COMPARE_VECTOR_TASKS; i++) {
+    user_runtime_create_task_or_panic(compare_rvv_entries[i], RVV_TEST_PRIORITY,
+                                      TASK_FLAG_VECTOR);
+  }
+  user_runtime_create_task_or_panic(task_sched_compare_scalar_l1,
+                                    RVV_TEST_PRIORITY, 0U);
+  user_runtime_create_task_or_panic(task_sched_compare_scalar_l2,
+                                    RVV_TEST_PRIORITY, 0U);
+  user_runtime_create_task_or_panic(task_sched_compare_scalar_l4,
+                                    RVV_TEST_PRIORITY, 0U);
+
+  for (int i = 0; i < SCHED_COMPARE_PHASES; i++) {
+    enum sched_policy policy = phases[i];
+    uint64_t cycle_begin;
+    uint64_t cycle_end;
+
+    if (hpc_set_policy((int)policy) != 0) {
+      return -1;
+    }
+    if (stats_reset() != 0) {
+      return -1;
+    }
+    phase_results[i].policy_name = sched_compare_policy_name(policy);
+    cycle_begin = user_cycle_now();
+    if (schedcmp_runtime_begin_phase((int)policy) < 0) {
+      return -1;
+    }
+
+    while (schedcmp_runtime_completed_tasks() < SCHED_COMPARE_VECTOR_TASKS) {
+      task_delay(TASK_REPORT_INTERVAL);
+    }
+
+    cycle_end = user_cycle_now();
+    phase_results[i].total_failures =
+        (uint32_t)schedcmp_runtime_total_failures();
+    if (hpc_get_stats(&phase_results[i].stats) != 0) {
+      return -1;
+    }
+    capture_sched_compare_task_stats_or_fail(&phase_results[i]);
+    sched_compare_emit_phase_result(phase_results[i].policy_name,
+                                    cycle_end - cycle_begin,
+                                    &phase_results[i].stats,
+                                    phase_results[i].total_failures);
+    if (phase_results[i].total_failures != 0U) {
+      schedcmp_runtime_request_shutdown();
+      (void)schedcmp_runtime_wait_until_stopped();
+      return -1;
+    }
+  }
+
+  for (int i = 0; i < SCHED_COMPARE_PHASES; i++) {
+    emit_sched_compare_task_stats(&phase_results[i]);
+  }
+  sched_compare_emit_summary(&phase_results[0], &phase_results[1]);
+  schedcmp_runtime_request_shutdown();
+  (void)schedcmp_runtime_wait_until_stopped();
+  return 0;
+}
+
+#else
+
+int sched_compare_service_run(void) { return -1; }
+
+#endif
