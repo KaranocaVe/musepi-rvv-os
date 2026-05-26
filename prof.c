@@ -237,3 +237,151 @@ static void prof_append_trace_locked(int hart, int prev_task, int next_task,
   }
 }
 
+static uint64_t prof_read_counter_value(uint32_t mask) {
+  switch (mask) {
+  case PROF_PMU_BRANCH_MISSES:
+    return prof_read_hpmcounter3();
+  case PROF_PMU_BACKEND_STALLS:
+    return prof_read_hpmcounter4();
+  case PROF_PMU_DCACHE_MISSES:
+    return prof_read_hpmcounter5();
+  case PROF_PMU_ICACHE_MISSES:
+    return prof_read_hpmcounter6();
+  default:
+    return 0U;
+  }
+}
+
+static void prof_snapshot_local_hart_locked(int hart) {
+  struct prof_hart_stats *stats;
+
+  if (hart < 0 || hart >= MAXNUM_CPU) {
+    return;
+  }
+
+  stats = &g_prof.harts[hart];
+  stats->last_cycle = prof_read_cycle();
+  stats->last_instret = prof_read_instret();
+  if ((stats->pmu_enabled_mask & PROF_PMU_BRANCH_MISSES) != 0U) {
+    stats->last_branch_misses =
+        prof_read_counter_value(PROF_PMU_BRANCH_MISSES);
+  }
+  if ((stats->pmu_enabled_mask & PROF_PMU_BACKEND_STALLS) != 0U) {
+    stats->last_backend_stalls =
+        prof_read_counter_value(PROF_PMU_BACKEND_STALLS);
+  }
+  if ((stats->pmu_enabled_mask & PROF_PMU_DCACHE_MISSES) != 0U) {
+    stats->last_dcache_misses =
+        prof_read_counter_value(PROF_PMU_DCACHE_MISSES);
+  }
+  if ((stats->pmu_enabled_mask & PROF_PMU_ICACHE_MISSES) != 0U) {
+    stats->last_icache_misses =
+        prof_read_counter_value(PROF_PMU_ICACHE_MISSES);
+  }
+  stats->baseline_pending = 0U;
+}
+
+static void prof_reset_hart_locked(int hart) {
+  uint32_t pmu_enabled_mask;
+
+  if (hart < 0 || hart >= MAXNUM_CPU) {
+    return;
+  }
+
+  pmu_enabled_mask = g_prof.harts[hart].pmu_enabled_mask;
+  util_zero(&g_prof.harts[hart], sizeof(g_prof.harts[hart]));
+  g_prof.harts[hart].pmu_enabled_mask = pmu_enabled_mask;
+  g_prof.harts[hart].baseline_pending = 1U;
+}
+
+#ifdef CONFIG_PLATFORM_K1
+static int prof_try_enable_counter(unsigned long counter_idx,
+                                   uint64_t event_idx) {
+  struct sbiret ret;
+
+  ret = sbi_pmu_ctr_stop(counter_idx, 1U, SBI_PMU_STOP_FLAG_RESET);
+  (void)ret;
+
+  ret = sbi_pmu_ctr_cfg_match(counter_idx, 1U, SBI_PMU_CFG_FLAG_CLEAR_VALUE,
+                              event_idx, 0U);
+  if (ret.error != 0) {
+    return 0;
+  }
+
+  ret = sbi_pmu_ctr_start(counter_idx, 1U, 0U, 0U);
+  return ret.error == 0 ? 1 : 0;
+}
+#endif
+
+static uint32_t prof_pmu_setup_hart(void) {
+  uint32_t enabled = 0U;
+
+#ifdef CONFIG_PLATFORM_K1
+  if (prof_try_enable_counter(3U, sbi_pmu_event_hw(SBI_PMU_HW_BRANCH_MISSES)) !=
+      0) {
+    enabled |= PROF_PMU_BRANCH_MISSES;
+  }
+  if (prof_try_enable_counter(
+          4U, sbi_pmu_event_hw(SBI_PMU_HW_STALLED_CYCLES_BACKEND)) != 0) {
+    enabled |= PROF_PMU_BACKEND_STALLS;
+  }
+  if (prof_try_enable_counter(
+          5U, sbi_pmu_event_hw_cache(SBI_PMU_HW_CACHE_L1D,
+                                     SBI_PMU_HW_CACHE_OP_READ,
+                                     SBI_PMU_HW_CACHE_RESULT_MISS)) != 0) {
+    enabled |= PROF_PMU_DCACHE_MISSES;
+  }
+  if (prof_try_enable_counter(
+          6U, sbi_pmu_event_hw_cache(SBI_PMU_HW_CACHE_L1I,
+                                     SBI_PMU_HW_CACHE_OP_READ,
+                                     SBI_PMU_HW_CACHE_RESULT_MISS)) != 0) {
+    enabled |= PROF_PMU_ICACHE_MISSES;
+  }
+#endif
+
+  return enabled;
+}
+
+void prof_init(void) {
+  if (g_prof.initialized != 0U) {
+    return;
+  }
+
+  util_zero(&g_prof, sizeof(g_prof));
+  spinlock_init(&g_prof.lock);
+  g_prof.initialized = 1U;
+  prof_reset();
+}
+
+void prof_init_hart(void) {
+  reg_t hart = r_tp();
+  uint32_t pmu_enabled_mask;
+
+  if (g_prof.initialized == 0U) {
+    prof_init();
+  }
+  if (hart >= MAXNUM_CPU) {
+    return;
+  }
+  pmu_enabled_mask = prof_pmu_setup_hart();
+  spin_lock(&g_prof.lock);
+  g_prof.harts[hart].pmu_enabled_mask = pmu_enabled_mask;
+  g_prof.harts[hart].baseline_pending = 1U;
+  prof_snapshot_local_hart_locked((int)hart);
+  spin_unlock(&g_prof.lock);
+}
+
+void prof_reset(void) {
+  reg_t current_hart = r_tp();
+
+  spin_lock(&g_prof.lock);
+  for (int hart = 0; hart < MAXNUM_CPU; hart++) {
+    prof_reset_hart_locked(hart);
+    g_prof.pending_sched_reason[hart] = PROF_SCHED_REASON_UNKNOWN;
+  }
+  if (current_hart < MAXNUM_CPU) {
+    prof_snapshot_local_hart_locked((int)current_hart);
+  }
+  spin_unlock(&g_prof.lock);
+}
+
