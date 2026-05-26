@@ -24,14 +24,14 @@ static inline void spin_release_word(volatile uint32_t *word) {
                : "memory");
 }
 
-// 判断进入临界区前机器模式全局中断是否打开。
+// 判断进入临界区前监督态全局中断是否打开。
 static inline uint32_t irq_was_enabled(reg_t status) {
-  return (status & MSTATUS_MIE) != 0U;
+  return (status & SSTATUS_SIE) != 0U;
 }
 
 // 判断当前 hart 是否已经持有这把锁。
 static inline int spin_owned_by_current_hart(const struct spinlock *lock) {
-  return lock->locked != 0U && lock->owner_hart == r_mhartid();
+  return lock->locked != 0U && lock->owner_hart == r_tp();
 }
 
 // 初始化自旋锁为未持有状态。
@@ -54,11 +54,11 @@ void spin_lock(struct spinlock *lock) {
     panic("spin_lock null");
   }
 
-  hart = r_mhartid();
+  hart = r_tp();
 
   // 先关本地中断，避免持锁期间被抢占后在本地中断上下文里再次抢同一把锁。
-  status = r_mstatus();
-  w_mstatus(status & ~MSTATUS_MIE);
+  status = r_sstatus();
+  w_sstatus(status & ~SSTATUS_SIE);
 
   if (spin_owned_by_current_hart(lock)) {
     panic("spin_lock recursive");
@@ -80,7 +80,7 @@ void spin_unlock(struct spinlock *lock) {
     panic("spin_unlock null");
   }
 
-  hart = r_mhartid();
+  hart = r_tp();
   if (lock->locked == 0U || lock->owner_hart != hart) {
     panic("spin_unlock owner");
   }
@@ -91,8 +91,8 @@ void spin_unlock(struct spinlock *lock) {
   spin_release_word(&lock->locked);
 
   if (lock->irq_enabled != 0U) {
-    w_mstatus(r_mstatus() | MSTATUS_MIE);
+    w_sstatus(r_sstatus() | SSTATUS_SIE);
   } else {
-    w_mstatus(r_mstatus() & ~MSTATUS_MIE);
+    w_sstatus(r_sstatus() & ~SSTATUS_SIE);
   }
 }

@@ -1,13 +1,19 @@
+#if __riscv_xlen == 64
+#define LOAD		ld
+#define STORE		sd
+#define SIZE_REG	8
+#else
 #define LOAD		lw
 #define STORE		sw
 #define SIZE_REG	4
-/* 只允许 switch_to() 覆盖返回模式和中断恢复位，保留 mstatus 其他状态。 */
-#define MSTATUS_SWITCH_MASK	((3 << 11) | (1 << 7))
+#endif
+/* 只允许 switch_to() 覆盖 supervisor 返回模式和中断恢复位。 */
+#define SSTATUS_SWITCH_MASK	((1 << 10) | (1 << 9) | (1 << 8) | (1 << 5))
 
 /*
  * 保存当前任务的通用寄存器。
  * 上下文结构必须与 os.h 中 struct context 的字段顺序严格一致；
- * pc/mstatus 在 trap_vector 中额外保存。
+ * pc/status 在 trap_vector 中额外保存。
  */
 .macro reg_save base
 	STORE ra,   0*SIZE_REG(\base)
@@ -81,59 +87,70 @@
 .text
 
 /*
- * 所有陷入都进入这里。mscratch 始终保存当前 hart 的 struct context *，
+ * 所有陷入都进入这里。sscratch 始终保存当前 hart 的 struct context *，
  * t6 通过 csrrw 临时换出作为保存/恢复基址。
  */
 .globl trap_vector
 .balign 4
 trap_vector:
-	csrrw	t6, mscratch, t6
+	csrrw	t6, sscratch, t6
 	reg_save t6
 
 	mv	t5, t6
-	csrr	t6, mscratch
+	csrr	t6, sscratch
 	STORE	t6, 30*SIZE_REG(t5)
 
-	csrr	a0, mepc
+	csrr	a0, sepc
 	STORE	a0, 31*SIZE_REG(t5)
-	csrr	a0, mstatus
+	csrr	a0, sstatus
 	STORE	a0, 32*SIZE_REG(t5)
 
-	csrw	mscratch, t5
+	csrw	sscratch, t5
 
-	csrr	a0, mepc
-	csrr	a1, mcause
-	csrr	a2, mscratch
+	/* 从 U-mode 陷入时，尽快切到当前 hart 独立的内核 trap 栈。 */
+	csrr	t0, sstatus
+	andi	t0, t0, (1 << 8)
+	bnez	t0, 1f
+	la	sp, g_kernel_trap_stacks
+	slli	t0, tp, 12
+	add	sp, sp, t0
+	li	t1, 4096
+	add	sp, sp, t1
+1:
+
+	csrr	a0, sepc
+	csrr	a1, scause
+	csrr	a2, sscratch
 	call	trap_handler
 
-	csrw	mepc, a0
+	csrw	sepc, a0
 
-	csrr	t6, mscratch
+	csrr	t6, sscratch
 	reg_restore t6
-	mret
+	sret
 
 /*
  * void switch_to(struct context *next);
  * a0 = next
  *
  * 当前任务现场总是由 trap_vector 保存。
- * switch_to() 只装载“下一个任务”的上下文，并用该上下文中的 pc/mstatus
- * 决定 mret 返回地址、返回模式和中断状态。
+ * switch_to() 只装载“下一个任务”的上下文，并用该上下文中的 pc/status
+ * 决定 sret 返回地址、返回模式和中断状态。
  */
 .globl switch_to
 .balign 4
 switch_to:
-	csrci	mstatus, 0x8
-	csrw	mscratch, a0
+	csrci	sstatus, 0x2
+	csrw	sscratch, a0
 	LOAD	t0, 31*SIZE_REG(a0)
-	csrw	mepc, t0
+	csrw	sepc, t0
 	LOAD	t0, 32*SIZE_REG(a0)
-	li	t1, MSTATUS_SWITCH_MASK
-	csrc	mstatus, t1
+	li	t1, SSTATUS_SWITCH_MASK
+	csrc	sstatus, t1
 	and	t0, t0, t1
-	csrs	mstatus, t0
+	csrs	sstatus, t0
 	mv	t6, a0
 	reg_restore t6
-	mret
+	sret
 
 	.end

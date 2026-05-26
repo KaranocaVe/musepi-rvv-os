@@ -6,14 +6,17 @@ extern void uart_isr(void);
 #define INSTRUCTION_SIZE_32BIT 4U
 
 // 第一个任务被调度前，陷入入口仍需要一个合法保存区。
-// 之后 switch_to() 会把 mscratch 改成当前任务的 context 指针，
+// 之后 switch_to() 会把 sscratch 改成当前任务的 context 指针，
 // trap_vector 和调度器始终共享同一份上下文布局契约。
-#define INSTRUCTION_SIZE_32BIT 4U
+struct context g_boot_context[MAXNUM_CPU];
 
-// 第一个任务被调度前，陷入入口仍需要一个合法保存区。
-// 之后 switch_to() 会把 mscratch 改成当前任务的 context 指针，
-// trap_vector 和调度器始终共享同一份上下文布局契约。
-static struct context g_boot_context[MAXNUM_CPU];
+#define KERNEL_TRAP_STACK_SIZE 4096U
+
+// U-mode 陷入必须尽快切到每 hart 独立的内核栈。
+// 否则在 SMP 下，某个 hart 还在旧任务的用户栈上执行 trap/schedule，
+// 另一个 hart 就可能已经把同一任务重新调度出去并复用那块用户栈。
+uint8_t g_kernel_trap_stacks[MAXNUM_CPU][KERNEL_TRAP_STACK_SIZE]
+    __attribute__((aligned(16)));
 
 // 触发 store access fault，用于异常实验。
 static void trigger_store_access_fault(void) {
@@ -57,38 +60,39 @@ static void external_interrupt_handler(void) {
   }
 }
 
-// 初始化当前 hart 的陷入保存区和 mtvec。
+// 初始化当前 hart 的陷入保存区和 stvec。
 void trap_init(void) {
-  reg_t hart = r_mhartid();
+  reg_t hart = r_tp();
 
   if (hart >= MAXNUM_CPU) {
     panic("trap_init bad hart");
   }
 
-  w_mscratch((reg_t)&g_boot_context[hart]);
-  w_mtvec((reg_t)trap_vector);
+  w_sscratch((reg_t)&g_boot_context[hart]);
+  w_stvec((reg_t)trap_vector);
 }
 
-// C 级陷入处理入口，返回下一条要写入 mepc 的指令地址。
+// C 级陷入处理入口，返回下一条要写入 sepc 的指令地址。
 reg_t trap_handler(reg_t epc, reg_t cause, struct context *cxt) {
   reg_t return_pc = epc;
   reg_t cause_code = cause & MCAUSE_MASK_ECODE;
+  reg_t tval = r_stval();
 
   if (cause & MCAUSE_MASK_INTERRUPT) {
     switch (cause_code) {
-    case MCAUSE_MACHINE_SOFTWARE_INTERRUPT:
-      *(volatile uint32_t *)CLINT_MSIP(r_mhartid()) = 0;
+    case SCAUSE_SUPERVISOR_SOFTWARE_INTERRUPT:
+      w_sip(r_sip() & ~SIP_SSIP);
       if (sched_can_preempt()) {
         schedule();
       }
       break;
-    case MCAUSE_MACHINE_TIMER_INTERRUPT:
+    case SCAUSE_SUPERVISOR_TIMER_INTERRUPT:
       timer_handler();
       if (sched_can_preempt()) {
         schedule();
       }
       break;
-    case MCAUSE_MACHINE_EXTERNAL_INTERRUPT:
+    case SCAUSE_SUPERVISOR_EXTERNAL_INTERRUPT:
       external_interrupt_handler();
       break;
     default:
@@ -98,9 +102,7 @@ reg_t trap_handler(reg_t epc, reg_t cause, struct context *cxt) {
   } else {
     switch (cause_code) {
     case MCAUSE_ECALL_FROM_U_MODE:
-    case MCAUSE_ECALL_FROM_M_MODE:
-      // 正常用户任务走 U-mode ecall；保留 M-mode ecall 便于内核态调试
-      // 同一系统调用分发路径。
+    case MCAUSE_ECALL_FROM_S_MODE:
       do_syscall(cxt);
       return_pc += INSTRUCTION_SIZE_32BIT;
       break;
@@ -113,7 +115,10 @@ reg_t trap_handler(reg_t epc, reg_t cause, struct context *cxt) {
       return_pc += INSTRUCTION_SIZE_32BIT;
       break;
     default:
-      kprintf("Unhandled exception! Code = %d\n", (int)cause_code);
+      kprintf("Unhandled exception! hart=%d cause=0x%lx code=%d epc=0x%lx tval=0x%lx tp=0x%lx sscratch=0x%lx\n",
+              (int)r_tp(), (unsigned long)cause, (int)cause_code,
+              (unsigned long)epc, (unsigned long)tval,
+              (unsigned long)cxt->tp, (unsigned long)cxt);
       panic("Unhandled synchronous exception");
       break;
     }

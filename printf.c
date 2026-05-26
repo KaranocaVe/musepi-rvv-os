@@ -34,7 +34,7 @@ static size_t emit_decimal(char *out, size_t capacity, size_t pos, long value) {
   if (value < 0) {
     buffer_putc(out, capacity, pos, '-');
     pos++;
-    magnitude = (unsigned long)(-value);
+    magnitude = 0UL - (unsigned long)value;
   } else {
     magnitude = (unsigned long)value;
   }
@@ -97,13 +97,13 @@ int vsnprintf(char *out, size_t capacity, const char *fmt, va_list args) {
       use_long = 1;
       break;
     case 'p':
-      pos = emit_hex(out, capacity, pos, (unsigned long)va_arg(args, long), 1);
+      pos = emit_hex(out, capacity, pos, va_arg(args, unsigned long), 1);
       in_format = 0;
       use_long = 0;
       break;
     case 'x':
       pos = emit_hex(out, capacity, pos,
-                     use_long ? (unsigned long)va_arg(args, long)
+                     use_long ? va_arg(args, unsigned long)
                               : (unsigned long)va_arg(args, int),
                      0);
       in_format = 0;

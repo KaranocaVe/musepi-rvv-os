@@ -1,3 +1,7 @@
+#ifndef __riscv_xlen
+#define __riscv_xlen 64
+#endif
+
 #include "syscall.h"
 #include "os.h"
 
@@ -10,7 +14,7 @@ static int sys_gethid(unsigned int *ptr_hid) {
     return -1;
   }
 
-  *ptr_hid = (unsigned int)r_mhartid();
+  *ptr_hid = (unsigned int)r_tp();
   return 0;
 }
 
@@ -54,6 +58,22 @@ static int sys_read(char *buf, uint32_t count) {
   return uart_read(buf, count);
 }
 
+// 读取 cycle 计数器，供用户态做性能计时。
+static uint64_t sys_getcycle(void) {
+  uint64_t cycle;
+
+  asm volatile("rdcycle %0" : "=r"(cycle));
+  return cycle;
+}
+
+// 统计 reset/dump 的 ABI 先预留，后续任务再接入真实实现。
+static int sys_stats_reset(void) {
+  sched_reset_stats();
+  return 0;
+}
+
+static int sys_stats_dump(void) { return sched_dump_stats(); }
+
 // 根据保存在上下文中的系统调用号分发，并把返回值写回 a0。
 void do_syscall(struct context *cxt) {
   uint32_t syscall_num;
@@ -73,6 +93,15 @@ void do_syscall(struct context *cxt) {
     break;
   case SYS_read:
     cxt->a0 = (reg_t)sys_read((char *)cxt->a0, cxt->a1);
+    break;
+  case SYS_getcycle:
+    cxt->a0 = (reg_t)sys_getcycle();
+    break;
+  case SYS_stats_reset:
+    cxt->a0 = (reg_t)sys_stats_reset();
+    break;
+  case SYS_stats_dump:
+    cxt->a0 = (reg_t)sys_stats_dump();
     break;
   default:
     kprintf("Unknown syscall no: %d\n", (int)syscall_num);

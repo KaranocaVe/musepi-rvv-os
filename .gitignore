@@ -1,2 +1,27 @@
+# Build artifacts
+*.o
+*.bin
+*.elf
+*.ld.generated
+
+# Output directory
 out/
-*.csv
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Editor/IDE
+*.swp
+*~,
+.DS_Store
+
+# Logs
+*.log
+
+# Generated env files
+env_*.txt
+
+# QEMU disk images (if any in out/)
+*.img

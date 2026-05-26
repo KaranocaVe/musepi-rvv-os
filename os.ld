@@ -1,6 +1,6 @@
 /*
- * RVOS 第 2 章链接脚本
- * 负责把内核各段放到 QEMU virt 机器的 RAM 中。
+ * RVOS 教学内核链接脚本
+ * 负责把内核各段放到当前平台的 RAM 中。
  */
 
 #include "platform.h"
@@ -12,12 +12,12 @@ OUTPUT_ARCH("riscv")
 ENTRY(_start)
 
 /*
- * QEMU virt 默认从 0x80000000 开始执行我们加载的内核。
- * LENGTH_RAM 定义在 platform.h 中。
+ * RAM_BASE / LENGTH_RAM 由当前平台头文件提供；K1 这类真板平台允许通过
+ * 编译选项覆盖默认装载地址。
  */
 MEMORY
 {
-	ram (wxa!ri) : ORIGIN = 0x80000000, LENGTH = LENGTH_RAM
+	ram (rwx) : ORIGIN = RAM_BASE, LENGTH = LENGTH_RAM
 }
 
 /*
@@ -47,6 +47,11 @@ SECTIONS
 		PROVIDE(_data_start = .);
 		*(.sdata .sdata.*)
 		*(.data .data.*)
+		/*
+		 * 显式提供 RISC-V small-data 基准点，避免链接器把
+		 * __global_pointer$ 退化到错误的低地址常量。
+		 */
+		PROVIDE(__global_pointer$ = _data_start + 0x800);
 		PROVIDE(_data_end = .);
 	} >ram
 

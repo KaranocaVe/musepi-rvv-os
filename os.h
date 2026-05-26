@@ -18,6 +18,10 @@ extern void uart_puts_raw(const char *s);
 extern void console_init(void);
 extern void console_acquire(void);
 extern void console_release(void);
+extern reg_t boot_hartid(void);
+extern volatile uint32_t g_boot_claim;
+extern volatile uint32_t g_boot_release_flag;
+extern uint8_t g_kernel_trap_stacks[MAXNUM_CPU][4096];
 
 // 教学内核的轻量格式化输出，内核侧统一使用 kprintf。
 extern int vsnprintf(char *out, size_t capacity, const char *fmt, va_list args);
@@ -34,9 +38,45 @@ typedef void (*task_entry_t)(void);
 
 // 标记前台任务。只有前台任务可以通过 read 系统调用消费键盘输入。
 #define TASK_FLAG_FOREGROUND 1U
+#define TASK_FLAG_VECTOR 2U
+
+enum sched_policy {
+  SCHED_POLICY_BASELINE = 0,
+  SCHED_POLICY_VECTOR_AWARE = 1,
+};
+
+struct task_stats {
+  uint64_t run_cycles;
+  uint32_t context_switches;
+  uint32_t vector_saves;
+  uint32_t vector_restores;
+  uint32_t preemptions;
+};
+
+struct scheduler_stats {
+  uint32_t total_switches;
+  uint32_t vector_switches;
+  uint64_t scheduler_cycles;
+};
+
+#define RVV_VECTOR_REGISTER_COUNT 32U
+#define RVV_QEMU_VLENB 16U
+
+#include "context_layout.h"
+
+struct rvv_context {
+  reg_t vl;
+  reg_t vtype;
+  reg_t vstart;
+  reg_t vcsr;
+  uint8_t vregs[RVV_VECTOR_REGISTER_COUNT][RVV_QEMU_VLENB]
+      __attribute__((aligned(RVV_QEMU_VLENB)));
+};
 
 // trap_vector/switch_to 按此布局保存和恢复寄存器。
-// gp/tp、pc 和 mstatus 都属于接口契约，调整字段顺序必须同步 entry.S。
+// gp/tp、pc 和 status 都属于接口契约，调整字段顺序必须同步 entry.S。
+// RVV 状态作为同一 context 对象的追加扩展，保证 sscratch/boot/idle/task
+// 全部共享一套保存区。
 struct context {
   reg_t ra;
   reg_t sp;
@@ -70,14 +110,33 @@ struct context {
   reg_t t5;
   reg_t t6;
   reg_t pc;
-  reg_t mstatus;
+  reg_t status;
+  struct rvv_context rvv;
 };
+
+_Static_assert(sizeof(struct rvv_context) == RVV_CONTEXT_SIZE_BYTES,
+               "rvv context layout drifted");
+_Static_assert(sizeof(struct context) == CONTEXT_SIZE_BYTES,
+               "context layout drifted");
 
 extern void sched_init(void);
 extern void sched_init_hart(void);
 extern void sched_start(void);
 extern int sched_can_preempt(void);
+extern int sched_set_policy(enum sched_policy policy);
+extern enum sched_policy sched_get_policy(void);
+extern const char *sched_policy_name(enum sched_policy policy);
+extern void sched_reset_stats(void);
+extern int sched_dump_stats(void);
+extern void sched_get_scheduler_stats(struct scheduler_stats *stats);
+extern int sched_get_task_stats(int task_id, struct task_stats *stats);
 extern void schedule(void);
+#ifdef CONFIG_RVV
+extern int sched_rvv_context_enabled(void);
+extern void sched_note_vector_save(struct context *context);
+extern void sched_note_vector_restore(struct context *context);
+extern int sched_rvv_context_corruption_mode(void);
+#endif
 extern int task_create(task_entry_t entry, uint32_t priority);
 extern int task_create_with_flags(task_entry_t entry, uint32_t priority,
                                   uint32_t flags);

@@ -14,36 +14,36 @@ extern ptr_t HEAP_SIZE;
 
 #define PAGE_SIZE 4096U
 #define HEAP_REGION_ALIGN PAGE_SIZE
-#define KMALLOC_ALIGN 4U
+#define KMALLOC_ALIGN ((ptr_t)sizeof(ptr_t))
 
-#define BLOCK_USED_FLAG ((uint32_t)1U)
-#define BLOCK_TAG_SIZE ((uint32_t)sizeof(uint32_t))
+#define BLOCK_USED_FLAG ((ptr_t)1U)
+#define BLOCK_TAG_SIZE ((ptr_t)sizeof(ptr_t))
 #define BLOCK_OVERHEAD (BLOCK_TAG_SIZE * 2U)
 #define BLOCK_MIN_SIZE (BLOCK_OVERHEAD + KMALLOC_ALIGN)
 
 static ptr_t g_heap_start = 0;
 static ptr_t g_heap_end = 0;
-static uint32_t g_heap_size = 0;
+static ptr_t g_heap_size = 0;
 
 // 将 value 向上对齐到 alignment 边界。
-static inline ptr_t align_up(ptr_t value, uint32_t alignment) {
+static inline ptr_t align_up(ptr_t value, ptr_t alignment) {
   ptr_t mask = (ptr_t)(alignment - 1U);
   return (value + mask) & ~mask;
 }
 
-// 将 32 位整数向下对齐到 alignment 边界。
-static inline uint32_t align_down_u32(uint32_t value, uint32_t alignment) {
+// 将机器字大小的整数向下对齐到 alignment 边界。
+static inline ptr_t align_down_word(ptr_t value, ptr_t alignment) {
   return value & ~(alignment - 1U);
 }
 
-// 把堆内地址解释为 32 位边界标记指针。
-static inline uint32_t *heap_word(ptr_t address) { return (uint32_t *)address; }
+// 把堆内地址解释为机器字边界标记指针。
+static inline ptr_t *heap_word(ptr_t address) { return (ptr_t *)address; }
 
 // 读取内存块头部标记。
-static inline uint32_t block_tag(ptr_t block) { return *heap_word(block); }
+static inline ptr_t block_tag(ptr_t block) { return *heap_word(block); }
 
 // 返回内存块大小，不包含 used 标志位。
-static inline uint32_t block_size(ptr_t block) {
+static inline ptr_t block_size(ptr_t block) {
   return block_tag(block) & ~BLOCK_USED_FLAG;
 }
 
@@ -74,10 +74,10 @@ static inline ptr_t block_prev(ptr_t block) {
     return 0;
   }
 
-  uint32_t prev_size = *heap_word(block - BLOCK_TAG_SIZE) & ~BLOCK_USED_FLAG;
+  ptr_t prev_size = *heap_word(block - BLOCK_TAG_SIZE) & ~BLOCK_USED_FLAG;
 
   if (prev_size < BLOCK_OVERHEAD ||
-      prev_size > (uint32_t)(block - g_heap_start)) {
+      prev_size > (block - g_heap_start)) {
     return 0;
   }
 
@@ -85,8 +85,8 @@ static inline ptr_t block_prev(ptr_t block) {
 }
 
 // 同时写入块头和块尾边界标记。
-static inline void block_write(ptr_t block, uint32_t size, int used) {
-  uint32_t tag = size | (used ? BLOCK_USED_FLAG : 0U);
+static inline void block_write(ptr_t block, ptr_t size, int used) {
+  ptr_t tag = size | (used ? BLOCK_USED_FLAG : 0U);
 
   *heap_word(block) = tag;
   *heap_word(block + size - BLOCK_TAG_SIZE) = tag;
@@ -94,8 +94,8 @@ static inline void block_write(ptr_t block, uint32_t size, int used) {
 
 // 校验块地址、大小和尾部标记是否一致。
 static inline int block_is_valid(ptr_t block) {
-  uint32_t tag;
-  uint32_t size;
+  ptr_t tag;
+  ptr_t size;
 
   if (block < g_heap_start || block + BLOCK_OVERHEAD > g_heap_end) {
     return 0;
@@ -116,11 +116,11 @@ static inline int block_is_valid(ptr_t block) {
 }
 
 // 使用 first-fit 策略查找可容纳 required_size 的空闲块。
-static ptr_t find_fit(uint32_t required_size) {
+static ptr_t find_fit(ptr_t required_size) {
   ptr_t block = g_heap_start;
 
   while (block && block < g_heap_end) {
-    uint32_t size = block_size(block);
+    ptr_t size = block_size(block);
 
     if (size == 0) {
       return 0;
@@ -137,9 +137,9 @@ static ptr_t find_fit(uint32_t required_size) {
 }
 
 // 按 required_size 分裂块；剩余空间过小时直接分配整个块。
-static void split_block(ptr_t block, uint32_t required_size) {
-  uint32_t current_size = block_size(block);
-  uint32_t remaining_size = current_size - required_size;
+static void split_block(ptr_t block, ptr_t required_size) {
+  ptr_t current_size = block_size(block);
+  ptr_t remaining_size = current_size - required_size;
 
   if (remaining_size >= BLOCK_MIN_SIZE) {
     block_write(block, required_size, 1);
@@ -178,14 +178,14 @@ static ptr_t coalesce_block(ptr_t block) {
 // 大空闲块，由 kmalloc/kfree 负责切分和合并。
 void page_init(void) {
   ptr_t heap_aligned_start = align_up(HEAP_START, HEAP_REGION_ALIGN);
-  uint32_t skipped_bytes = (uint32_t)(heap_aligned_start - HEAP_START);
-  uint32_t usable_bytes;
+  ptr_t skipped_bytes = heap_aligned_start - HEAP_START;
+  ptr_t usable_bytes;
 
   if (skipped_bytes >= HEAP_SIZE) {
     panic("heap layout is invalid");
   }
 
-  usable_bytes = align_down_u32(HEAP_SIZE - skipped_bytes, KMALLOC_ALIGN);
+  usable_bytes = align_down_word(HEAP_SIZE - skipped_bytes, KMALLOC_ALIGN);
   if (usable_bytes < BLOCK_MIN_SIZE) {
     panic("heap is too small for kmalloc");
   }
@@ -198,20 +198,26 @@ void page_init(void) {
 
   kprintf("heap start = %p (aligned %p), heap size = 0x%lx,\n"
           "usable bytes = %d\n",
-          HEAP_START, heap_aligned_start, HEAP_SIZE, g_heap_size);
+          (unsigned long)HEAP_START, (unsigned long)heap_aligned_start,
+          (unsigned long)HEAP_SIZE, (int)g_heap_size);
 
-  kprintf("TEXT:   %p -> %p\n", TEXT_START, TEXT_END);
-  kprintf("RODATA: %p -> %p\n", RODATA_START, RODATA_END);
-  kprintf("DATA:   %p -> %p\n", DATA_START, DATA_END);
-  kprintf("BSS:    %p -> %p\n", BSS_START, BSS_END);
-  kprintf("HEAP:   %p -> %p\n", g_heap_start, g_heap_end);
+  kprintf("TEXT:   %p -> %p\n", (unsigned long)TEXT_START,
+          (unsigned long)TEXT_END);
+  kprintf("RODATA: %p -> %p\n", (unsigned long)RODATA_START,
+          (unsigned long)RODATA_END);
+  kprintf("DATA:   %p -> %p\n", (unsigned long)DATA_START,
+          (unsigned long)DATA_END);
+  kprintf("BSS:    %p -> %p\n", (unsigned long)BSS_START,
+          (unsigned long)BSS_END);
+  kprintf("HEAP:   %p -> %p\n", (unsigned long)g_heap_start,
+          (unsigned long)g_heap_end);
 }
 
 // 分配 size 字节内核堆内存，失败时返回 NULL。
 void *kmalloc(size_t size) {
-  uint32_t payload_size;
-  uint32_t required_size;
-  uint32_t max_payload_size;
+  ptr_t payload_size;
+  ptr_t required_size;
+  ptr_t max_payload_size;
   ptr_t block;
 
   if (size == 0) {
@@ -227,7 +233,7 @@ void *kmalloc(size_t size) {
     return NULL;
   }
 
-  payload_size = align_up((uint32_t)size, KMALLOC_ALIGN);
+  payload_size = align_up((ptr_t)size, KMALLOC_ALIGN);
   if (payload_size > max_payload_size) {
     return NULL;
   }
@@ -247,7 +253,7 @@ void *kmalloc(size_t size) {
 void kfree(void *ptr) {
   ptr_t payload = (ptr_t)ptr;
   ptr_t block;
-  uint32_t size;
+  ptr_t size;
 
   if (!ptr || payload < g_heap_start + BLOCK_TAG_SIZE ||
       payload >= g_heap_end) {
@@ -282,8 +288,8 @@ void kmalloc_fragmentation_test(void) {
     }
   }
 
-  kprintf("First Block Addr: %p\n", blocks[0]);
-  kprintf("Last  Block Addr: %p\n", blocks[BLOCK_COUNT - 1]);
+  kprintf("First Block Addr: %p\n", (unsigned long)blocks[0]);
+  kprintf("Last  Block Addr: %p\n", (unsigned long)blocks[BLOCK_COUNT - 1]);
 
   kprintf("\nStep 2: Freeing ALL 50 blocks...\n");
   for (int i = 0; i < BLOCK_COUNT; i++) {
@@ -292,7 +298,7 @@ void kmalloc_fragmentation_test(void) {
 
   kprintf("\nStep 3: Allocating 1000 bytes...\n");
   large_block = kmalloc(1000);
-  kprintf("New Block Addr: %p\n", large_block);
+  kprintf("New Block Addr: %p\n", (unsigned long)large_block);
 
   if (large_block) {
     kfree(large_block);

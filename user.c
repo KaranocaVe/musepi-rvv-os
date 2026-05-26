@@ -1,3 +1,7 @@
+#ifndef __riscv_xlen
+#define __riscv_xlen 64
+#endif
+
 #include "os.h"
 #include "user_api.h"
 
@@ -10,6 +14,19 @@
 #define TASK_HIGH_DELAY 220
 #define TASK_REPORT_INTERVAL 16U
 #define TASK_CMD_PRIORITY 8U
+
+#ifndef TASK_PROFILE_NAME
+#define TASK_PROFILE_NAME "unknown"
+#endif
+
+#ifndef TASK_USER_MODE
+#define TASK_USER_MODE "benchmark"
+#endif
+
+enum user_mode {
+  USER_MODE_BENCHMARK = 0,
+  USER_MODE_LEGACY_INTERACTIVE = 1,
+};
 
 struct alarm_spec {
   const char *message;
@@ -24,6 +41,41 @@ static struct alarm_spec g_alarm_oneshot_5 = {
     "~~~~~~~~~software timer 5 ~~~~~~~~~~\n", 5U, 0U, NULL};
 static struct alarm_spec g_alarm_oneshot_7 = {
     "~~~~~~~~~software timer 7 ~~~~~~~~~~\n", 7U, 0U, NULL};
+
+static void task_l1_a(void);
+static void task_l2_a(void);
+static void task_l4_a(void);
+
+static const char *rvv_status(void) {
+#ifdef CONFIG_RVV
+  return "on";
+#else
+  return "off";
+#endif
+}
+
+static const char *user_mode_name(enum user_mode mode) {
+  return (mode == USER_MODE_LEGACY_INTERACTIVE) ? "interactive"
+                                                 : "benchmark";
+}
+
+static int is_legacy_user_mode(void) {
+  return TASK_USER_MODE[0] == 'l' || TASK_USER_MODE[0] == 'i';
+}
+
+static enum user_mode select_user_mode(void) {
+  if (is_legacy_user_mode()) {
+    return USER_MODE_LEGACY_INTERACTIVE;
+  }
+
+  return USER_MODE_BENCHMARK;
+}
+
+static void emit_ready_banner(enum user_mode mode) {
+  kprintf("firstos-rvv ready profile=%s harts=%d rvv=%s mode=%s\n",
+          TASK_PROFILE_NAME, (int)PLATFORM_ACTIVE_HARTS, rvv_status(),
+          user_mode_name(mode));
+}
 
 // 创建任务失败时直接 panic，避免实验继续运行在不完整任务集上。
 static void create_task_or_panic(task_entry_t entry, uint32_t priority,
@@ -76,6 +128,11 @@ static void worker_task(const char *name, uint32_t priority,
 
   printf("Task %s: Created! priority=%d\n", name, (int)priority);
 
+  if (name != NULL && name[0] == 'L' && name[1] == '1' && name[2] == '-' &&
+      name[3] == 'A' && name[4] == '\0') {
+    user_emit_stats_contract_probe(name);
+  }
+
   while (1) {
     char ignored;
 
@@ -122,6 +179,53 @@ static void task_cmd(void) {
   }
 }
 
+static void start_benchmark_tasks(void) {
+  create_task_or_panic(task_l1_a, TASK_LOW_PRIORITY, 0U);
+  create_task_or_panic(task_l2_a, TASK_MID_PRIORITY, 0U);
+  create_task_or_panic(task_l4_a, TASK_HIGH_PRIORITY, 0U);
+}
+
+static void start_legacy_interactive_tasks(void) {
+  create_task_or_panic(task_cmd, TASK_CMD_PRIORITY, TASK_FLAG_FOREGROUND);
+  start_benchmark_tasks();
+}
+
+static void arm_demo_timers(void) {
+  g_alarm_periodic_3.handle = create_alarm_or_panic(&g_alarm_periodic_3);
+  g_alarm_oneshot_5.handle = create_alarm_or_panic(&g_alarm_oneshot_5);
+  g_alarm_oneshot_7.handle = create_alarm_or_panic(&g_alarm_oneshot_7);
+}
+
+static void start_benchmark_first_flow(void) {
+  arm_demo_timers();
+  start_benchmark_tasks();
+}
+
+static void start_legacy_interactive_flow(void) {
+  arm_demo_timers();
+  start_legacy_interactive_tasks();
+}
+
+static void start_selected_user_mode(enum user_mode mode) {
+  if (mode == USER_MODE_LEGACY_INTERACTIVE) {
+    start_legacy_interactive_flow();
+    return;
+  }
+
+  start_benchmark_first_flow();
+}
+
+static void emit_mode_armed(enum user_mode mode) {
+  if (mode == USER_MODE_LEGACY_INTERACTIVE) {
+    kprintf("legacy demo armed profile=%s mode=interactive tasks=4 prompt=on\n",
+            TASK_PROFILE_NAME);
+    return;
+  }
+
+  kprintf("benchmark demo armed profile=%s mode=benchmark tasks=3 prompt=off\n",
+          TASK_PROFILE_NAME);
+}
+
 // 低优先级后台任务入口。
 static void task_l1_a(void) {
   worker_task("L1-A", TASK_LOW_PRIORITY, TASK_LOW_DELAY);
@@ -139,16 +243,9 @@ static void task_l4_a(void) {
 
 // 实验任务入口，创建软件定时器和前后台任务。
 void os_main(void) {
-  g_alarm_periodic_3.handle = create_alarm_or_panic(&g_alarm_periodic_3);
-  g_alarm_oneshot_5.handle = create_alarm_or_panic(&g_alarm_oneshot_5);
-  g_alarm_oneshot_7.handle = create_alarm_or_panic(&g_alarm_oneshot_7);
+  enum user_mode mode = select_user_mode();
 
-  create_task_or_panic(task_cmd, TASK_CMD_PRIORITY, TASK_FLAG_FOREGROUND);
-  create_task_or_panic(task_l1_a, TASK_LOW_PRIORITY, 0U);
-  create_task_or_panic(task_l2_a, TASK_MID_PRIORITY, 0U);
-  create_task_or_panic(task_l4_a, TASK_HIGH_PRIORITY, 0U);
-
-  kprintf(
-      "syscall demo ready: harts=%d, tasks=%d, syscalls=gethid/write/read\n", 3,
-      4);
+  emit_ready_banner(mode);
+  start_selected_user_mode(mode);
+  emit_mode_armed(mode);
 }

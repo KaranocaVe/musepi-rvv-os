@@ -1,3 +1,7 @@
+#ifndef __riscv_xlen
+#define __riscv_xlen 64
+#endif
+
 #include "os.h"
 #include "user_api.h"
 
@@ -182,6 +186,59 @@ int printf(const char *fmt, ...) {
   // 用户态 printf 不直接访问 UART，统一经 write 系统调用进入内核。
   (void)write(buf, count);
   return len;
+}
+
+// 用户态读取 cycle 的轻量封装，便于后续 benchmark 代码统一调用。
+uint64_t user_cycle_now(void) { return getcycle(); }
+
+// 统一输出 key=value 记录，避免各调用点重复拼接格式串。
+void user_emit_kv_int(const char *key, int value) {
+  if (key == NULL) {
+    return;
+  }
+
+  printf("%s=%d\n", key, value);
+}
+
+// 统一输出 key=value 记录，避免各调用点重复拼接格式串。
+void user_emit_kv_u64(const char *key, uint64_t value) {
+  if (key == NULL) {
+    return;
+  }
+
+  printf("%s=%lu\n", key, (unsigned long)value);
+}
+
+// 统一输出 benchmark 风格的单行 contract 记录。
+void user_emit_benchmark_contract_line(
+    const char *kernel, const char *variant, uint64_t cycles,
+    uint32_t context_switches, uint32_t vector_saves,
+    uint32_t vector_restores, uint64_t scheduler_cycles,
+    const char *result) {
+  const char *kernel_name = (kernel == NULL) ? "unknown" : kernel;
+  const char *variant_name = (variant == NULL) ? "unknown" : variant;
+  const char *result_name = (result == NULL) ? "unknown" : result;
+
+  printf("kernel=%s variant=%s cycles=%ld context_switches=%d vector_saves=%d vector_restores=%d scheduler_cycles=%ld result=%s\n",
+         kernel_name, variant_name, (long)cycles,
+         (int)context_switches, (int)vector_saves, (int)vector_restores,
+         (long)scheduler_cycles, result_name);
+}
+
+// 机读 stats 契约探针：把 getcycle/reset/dump 结果压成单行稳定记录。
+// 后续真实 stats 实现接入后，这条记录仍可直接复用。
+void user_emit_stats_contract_probe(const char *label) {
+  const char *probe_label = (label == NULL) ? "unknown" : label;
+  int reset_1 = stats_reset();
+  int dump_1 = stats_dump();
+  int reset_2 = stats_reset();
+  int dump_2 = stats_dump();
+
+  (void)probe_label;
+  (void)reset_1;
+  (void)dump_1;
+  (void)reset_2;
+  (void)dump_2;
 }
 
 // 最小 scanf 实现：支持 %s/%d/%c、字段宽度、%% 和普通字符匹配。

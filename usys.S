@@ -23,4 +23,25 @@ read:
 	ecall
 	ret
 
+	.globl getcycle
+	.balign 4
+getcycle:
+	li	a7, SYS_getcycle
+	ecall
+	ret
+
+	.globl stats_reset
+	.balign 4
+stats_reset:
+	li	a7, SYS_stats_reset
+	ecall
+	ret
+
+	.globl stats_dump
+	.balign 4
+stats_dump:
+	li	a7, SYS_stats_dump
+	ecall
+	ret
+
 	.end

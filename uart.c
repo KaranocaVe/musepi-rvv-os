@@ -1,7 +1,7 @@
 #include "os.h"
 
 // UART 控制寄存器是 MMIO，基地址位于 UART0。
-#define UART_REG(reg) ((volatile uint8_t *)(UART0 + (reg)))
+#define UART_REG_OFFSET(reg) ((reg) << UART_REG_SHIFT)
 
 // 16550 UART 寄存器映射。同一个偏移地址在读/写模式下可能代表不同寄存器。
 #define RHR 0 // 接收保持寄存器（读）
@@ -21,8 +21,25 @@
 #define LSR_RX_READY (1 << 0)
 #define LSR_TX_IDLE (1 << 5)
 
-#define uart_read_reg(reg) (*(UART_REG(reg)))
-#define uart_write_reg(reg, value) (*(UART_REG(reg)) = (value))
+static inline uint8_t uart_read_reg(unsigned int reg) {
+#if UART_REG_IO_WIDTH == 1
+  return *(volatile uint8_t *)((ptr_t)UART0 + UART_REG_OFFSET(reg));
+#elif UART_REG_IO_WIDTH == 4
+  return (uint8_t)(*(volatile uint32_t *)((ptr_t)UART0 + UART_REG_OFFSET(reg)));
+#else
+#error "unsupported UART register I/O width"
+#endif
+}
+
+static inline void uart_write_reg(unsigned int reg, uint8_t value) {
+#if UART_REG_IO_WIDTH == 1
+  *(volatile uint8_t *)((ptr_t)UART0 + UART_REG_OFFSET(reg)) = value;
+#elif UART_REG_IO_WIDTH == 4
+  *(volatile uint32_t *)((ptr_t)UART0 + UART_REG_OFFSET(reg)) = (uint32_t)value;
+#else
+#error "unsupported UART register I/O width"
+#endif
+}
 
 #define UART_RX_BUFFER_SIZE 128U
 #define CONSOLE_NO_OWNER ((reg_t)(~(reg_t)0U))
@@ -58,7 +75,7 @@ static inline int console_is_ready(void) { return g_console_ready != 0U; }
 
 // 判断当前 hart 是否正持有可重入控制台锁。
 static inline int console_owned_by_current_hart(void) {
-  return g_console_owner == r_mhartid() && g_console_depth != 0U;
+  return g_console_owner == r_tp() && g_console_depth != 0U;
 }
 
 // 把字符放入 UART 接收环形缓冲；缓冲满时丢弃新字符。
@@ -104,28 +121,33 @@ static int uart_rx_pop(void) {
   return (unsigned char)ch;
 }
 
-// 初始化 UART 硬件和接收缓冲，打开 UART 接收中断。
+// 初始化 UART 硬件和接收缓冲。
+// K1 SoC 上 IER 寄存器在 S-mode 下写入会让 APB 总线挂死（已通过逐寄存器
+// 实测确认：读 IER 返回 0，但任何宽度的写都挂总线）。U-Boot 已经把 IER
+// 设为 0，保持原样不动即可。RX 走轮询而非中断。
 void uart_init(void) {
+#if UART_PRESERVE_BOOT_CONFIG
+  // K1：U-Boot 已把 UART 初始化为 8N1@115200，IER=0。除了 FIFO 复位之外
+  // 不动任何寄存器。FCR 在另一个偏移 (0x08)，与 IER (0x04) 是不同寄存器，
+  // 实测可写。
+  uart_write_reg(FCR, 0x07);
+#else
   uint8_t line_control;
-
-  uart_write_reg(IER, 0x00);
-
-  // 在 QEMU virt 下波特率配置更多是演示用途，但流程与真实 16550 一致。
   line_control = uart_read_reg(LCR);
   uart_write_reg(LCR, line_control | (1 << 7));
   uart_write_reg(DLL, 0x03);
   uart_write_reg(DLM, 0x00);
-
-  // 配置为 8 位数据位、1 位停止位、无校验，并关闭分频寄存器访问。
   line_control = 0;
   uart_write_reg(LCR, line_control | (3 << 0));
+  uart_write_reg(FCR, 0x07);
+  uart_write_reg(IER, 0x00);
+#endif
 
   g_rx_head = 0;
   g_rx_tail = 0;
-  spinlock_init(&g_rx_lock);
 
-  // 打开 UART 接收中断，后续字符经 PLIC + trap 路径进入内核。
-  uart_write_reg(IER, uart_read_reg(IER) | (1 << 0));
+  spinlock_init(&g_rx_lock);
+  // 不写 IER。K1 上 IER 写会挂总线；RX 通过轮询路径处理。
 }
 
 // 初始化控制台锁；必须在多 hart 输出前调用。
@@ -149,7 +171,7 @@ void console_acquire(void) {
   }
 
   spin_lock(&g_console_lock);
-  g_console_owner = r_mhartid();
+  g_console_owner = r_tp();
   g_console_depth = 1U;
 }
 
@@ -174,7 +196,8 @@ void console_release(void) {
 int uart_putc_raw(char ch) {
   while ((uart_read_reg(LSR) & LSR_TX_IDLE) == 0) {
   }
-  return uart_write_reg(THR, ch);
+  uart_write_reg(THR, (uint8_t)ch);
+  return 0;
 }
 
 // 直接向 UART 发送字符串，不获取控制台锁。
