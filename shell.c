@@ -220,3 +220,146 @@ static void shell_cmd_run_program(const char *prog, int argc, char *argv[]) {
   printf("spawned pid=%d program=%s\n", pid, prog);
 }
 
+static void shell_show_banner(void) {
+  puts("MusePi shell ready");
+  puts("type 'help' for commands");
+  puts("editing: Backspace, Ctrl-U clear line, Ctrl-W erase word, Ctrl-L clear");
+}
+
+static void task_shell(void) {
+  char line[128];
+  char *argv[PROC_MAX_ARGS];
+
+  shell_show_banner();
+  while (1) {
+    int argc;
+
+    print_prompt();
+    if (read_line(line, sizeof(line)) < 0) {
+      puts("read error");
+      continue;
+    }
+    argc = parse_words(line, argv, PROC_MAX_ARGS);
+    if (argc == 0) {
+      continue;
+    }
+
+    if (util_str_eq(argv[0], "help")) {
+      shell_print_usage(argc > 1 ? argv[1] : NULL);
+    } else if (util_str_eq(argv[0], "ps")) {
+      shell_cmd_ps();
+    } else if (util_str_eq(argv[0], "pwd")) {
+      shell_cmd_pwd();
+    } else if (util_str_eq(argv[0], "ls")) {
+      shell_cmd_ls(argc > 1 ? argv[1] : NULL);
+    } else if (util_str_eq(argv[0], "cd")) {
+      if (argc < 2) {
+        shell_print_usage("cd");
+      } else if (chdir(argv[1]) != 0) {
+        printf("cd: cannot enter '%s'\n", argv[1]);
+      }
+    } else if (util_str_eq(argv[0], "mkdir")) {
+      if (argc < 2) {
+        shell_print_usage("mkdir");
+      } else if (mkdir(argv[1]) != 0) {
+        printf("mkdir: failed for '%s'\n", argv[1]);
+      }
+    } else if (util_str_eq(argv[0], "rm")) {
+      if (argc < 2) {
+        shell_print_usage("rm");
+      } else if (unlink(argv[1]) != 0) {
+        printf("rm: failed for '%s'\n", argv[1]);
+      }
+    } else if (util_str_eq(argv[0], "touch")) {
+      int fd = argc < 2 ? -1 : open(argv[1], O_CREATE | O_WRONLY);
+      if (argc < 2) {
+        shell_print_usage("touch");
+      } else if (fd < 0) {
+        printf("touch: failed for '%s'\n", argv[1]);
+      } else {
+        (void)close(fd);
+      }
+    } else if (util_str_eq(argv[0], "cat")) {
+      shell_cmd_cat(argc > 1 ? argv[1] : NULL);
+    } else if (util_str_eq(argv[0], "write")) {
+      shell_cmd_write(argc > 1 ? argv[1] : NULL, argc > 2 ? argc - 2 : 0,
+                      argc > 2 ? &argv[2] : NULL);
+    } else if (util_str_eq(argv[0], "clear")) {
+      (void)write(1, "\033[2J\033[H", 7U);
+    } else if (util_str_eq(argv[0], "stats")) {
+      if (shell_arg_is(argv, argc, 1, "reset")) {
+        (void)stats_reset();
+        puts("stats reset");
+      } else if (shell_arg_is(argv, argc, 1, "show") || argc == 1) {
+        (void)stats_dump();
+      } else {
+        shell_print_usage("stats");
+      }
+    } else if (util_str_eq(argv[0], "prof")) {
+      if (shell_arg_is(argv, argc, 1, "reset")) {
+        (void)prof_reset_user();
+        puts("prof reset");
+      } else if (shell_arg_is(argv, argc, 1, "trace")) {
+        (void)prof_dump_user(1);
+      } else if (shell_arg_is(argv, argc, 1, "show") || argc == 1) {
+        (void)prof_dump_user(0);
+      } else {
+        shell_print_usage("prof");
+      }
+    } else if (util_str_eq(argv[0], "policy")) {
+      if (argc == 1) {
+        printf("policy=%s\n",
+               sched_policy_name((enum sched_policy)hpc_get_policy()));
+      } else if (util_str_eq(argv[1], "vector-aware") ||
+                 util_str_eq(argv[1], "baseline")) {
+        (void)hpc_set_policy(util_str_eq(argv[1], "vector-aware")
+                                 ? (int)SCHED_POLICY_VECTOR_AWARE
+                                 : (int)SCHED_POLICY_BASELINE);
+        printf("policy=%s\n",
+               sched_policy_name((enum sched_policy)hpc_get_policy()));
+      } else {
+        shell_print_usage("policy");
+      }
+    } else if (util_str_eq(argv[0], "run")) {
+      shell_cmd_run_program(argc > 1 ? argv[1] : NULL, argc > 2 ? argc - 2 : 0,
+                            argc > 2 ? &argv[2] : NULL);
+    } else if (util_str_eq(argv[0], "wait")) {
+      int status = 0;
+      int target = argc > 1 ? util_parse_int(argv[1]) : -1;
+      int pid = waitpid(target, &status);
+
+      if (pid < 0) {
+        puts("wait failed");
+      } else {
+        printf("wait pid=%d status=%d\n", pid, status);
+      }
+    } else if (util_str_eq(argv[0], "kill")) {
+      if (argc < 2) {
+        shell_print_usage("kill");
+      } else if (kill(util_parse_int(argv[1])) != 0) {
+        printf("kill: failed for pid=%d\n", util_parse_int(argv[1]));
+      }
+    } else if (util_str_eq(argv[0], "bench")) {
+      shell_cmd_run_program("/bin/bench", argc > 1 ? argc - 1 : 0,
+                            argc > 1 ? &argv[1] : NULL);
+    } else if (util_str_eq(argv[0], "hpc")) {
+      shell_cmd_run_program("/bin/hpc", argc > 1 ? argc - 1 : 0,
+                            argc > 1 ? &argv[1] : NULL);
+    } else if (util_str_eq(argv[0], "schedcmp")) {
+      shell_cmd_run_program("/bin/schedcmp", argc > 1 ? argc - 1 : 0,
+                            argc > 1 ? &argv[1] : NULL);
+    } else if (util_str_eq(argv[0], "exit")) {
+      puts("pid 1 cannot exit");
+    } else {
+      printf("unknown command: %s\n", argv[0]);
+      puts("type 'help' to list commands");
+    }
+  }
+}
+
+void shell_start(void) {
+  if (proc_spawn_init_task(task_shell, "shell", TASK_CMD_PRIORITY,
+                           TASK_FLAG_FOREGROUND, 0, NULL) < 0) {
+    panic("spawn shell init failed");
+  }
+}
