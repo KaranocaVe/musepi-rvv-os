@@ -161,6 +161,7 @@ SRCS_C = \
 	lock.c \
 	timer.c \
 	syscall.c \
+	prof.c \
 	hpc_runtime.c \
 	schedcmp_runtime.c \
 	hpc_bench.c \
@@ -179,9 +180,12 @@ USERPROG_EMBED_DIR := $(OUTPUT_PATH)/embed
 USERPROG_ELFS := $(addprefix $(USERPROG_OUTPUT_DIR)/,$(addsuffix .elf,$(USERPROG_NAMES)))
 USERPROG_IMGS := $(addprefix $(USERPROG_OUTPUT_DIR)/,$(addsuffix .img,$(USERPROG_NAMES)))
 USERPROG_BINS := $(addprefix $(USERPROG_OUTPUT_DIR)/,$(addsuffix .bin,$(USERPROG_NAMES)))
+USERPROG_SYMS := $(addprefix $(USERPROG_OUTPUT_DIR)/,$(addsuffix .sym,$(USERPROG_NAMES)))
 USERPROG_EMBED_SRCS := $(addprefix $(USERPROG_EMBED_DIR)/user_,$(addsuffix .S,$(USERPROG_NAMES)))
+USERPROG_SYM_EMBED_SRCS := $(addprefix $(USERPROG_EMBED_DIR)/user_,$(addsuffix _sym.S,$(USERPROG_NAMES)))
 USERPROG_EMBED_OBJS := $(addprefix $(USERPROG_EMBED_DIR)/user_,$(addsuffix .o,$(USERPROG_NAMES)))
-OBJS = ${OBJS_ASM} ${OBJS_C} $(USERPROG_EMBED_OBJS)
+USERPROG_SYM_EMBED_OBJS := $(addprefix $(USERPROG_EMBED_DIR)/user_,$(addsuffix _sym.o,$(USERPROG_NAMES)))
+OBJS = ${OBJS_ASM} ${OBJS_C} $(USERPROG_EMBED_OBJS) $(USERPROG_SYM_EMBED_OBJS)
 DEPS := $(OBJS:.o=.d)
 CONFIG_STAMP := $(OUTPUT_PATH)/.build-config
 CONFIG_STAMP_TMP := $(OUTPUT_PATH)/.build-config.tmp
@@ -309,6 +313,12 @@ $(USERPROG_OUTPUT_DIR)/%.img: $(USERPROG_OUTPUT_DIR)/%.elf $(USERPROG_OUTPUT_DIR
 		--llvm-readelf "$(LLVM_READELF)" \
 		--out "$@"
 
+$(USERPROG_OUTPUT_DIR)/%.sym: $(USERPROG_OUTPUT_DIR)/%.elf | $(USERPROG_OUTPUT_DIR)
+	python3 ./tools/build_user_program_symbols.py \
+		--elf "$<" \
+		--llvm-readelf "$(LLVM_READELF)" \
+		--out "$@"
+
 $(USERPROG_EMBED_DIR)/user_%.S: $(USERPROG_OUTPUT_DIR)/%.img | $(USERPROG_EMBED_DIR)
 	@printf '%s\n' \
 		'.section .rodata' \
@@ -320,7 +330,21 @@ $(USERPROG_EMBED_DIR)/user_%.S: $(USERPROG_OUTPUT_DIR)/%.img | $(USERPROG_EMBED_
 		'g_userprog_$*_image_end:' \
 		> "$@"
 
+$(USERPROG_EMBED_DIR)/user_%_sym.S: $(USERPROG_OUTPUT_DIR)/%.sym | $(USERPROG_EMBED_DIR)
+	@printf '%s\n' \
+		'.section .rodata' \
+		'.balign 8' \
+		'.global g_userprog_$*_symtab' \
+		'.global g_userprog_$*_symtab_end' \
+		'g_userprog_$*_symtab:' \
+		'.incbin "$(abspath $(USERPROG_OUTPUT_DIR)/$*.sym)"' \
+		'g_userprog_$*_symtab_end:' \
+		> "$@"
+
 $(USERPROG_EMBED_DIR)/user_%.o: $(USERPROG_EMBED_DIR)/user_%.S | $(USERPROG_EMBED_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o "$@" "$<"
+
+$(USERPROG_EMBED_DIR)/user_%_sym.o: $(USERPROG_EMBED_DIR)/user_%_sym.S | $(USERPROG_EMBED_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o "$@" "$<"
 
 ${OUTPUT_PATH}/%.o : %.c $(CONFIG_STAMP) | ${OUTPUT_PATH}
