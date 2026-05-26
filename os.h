@@ -324,7 +324,8 @@ extern int proc_spawn(task_entry_t entry, const char *name, uint32_t priority,
                       const char *const argv[]);
 extern int proc_spawn_image(const char *path, const char *name,
                             uint32_t priority, uint32_t flags, int parent_pid,
-                            int argc, const char *const argv[]);
+                            int argc, const char *const argv[],
+                            const uint8_t *symtab, uint32_t symtab_size);
 extern int proc_spawn_init_image(const char *path, const char *name,
                                  uint32_t priority, uint32_t flags, int argc,
                                  const char *const argv[]);
@@ -342,6 +343,10 @@ extern int proc_current_task_index(void);
 extern int proc_current_is_foreground(void);
 extern int proc_current_argc(void);
 extern int proc_current_getarg(int index, char *buf, uint32_t cap);
+extern int proc_find_symbol_for_pc(reg_t pc, char *name, uint32_t cap,
+                                   reg_t *symbol_pc, uint32_t *symbol_size,
+                                   int *pid_out, const char **prog_out);
+extern int proc_pid_for_task_locked(int task_index);
 extern int proc_waitpid(int pid, int *status);
 extern int proc_kill(int pid);
 extern void proc_exit_current(int status);
@@ -386,6 +391,10 @@ extern int memfs_write_file_at(int cwd_inode, const char *path, const void *buf,
 extern int user_spawn_program(const char *prog, int argc,
                               const char *const argv[]);
 extern int user_program_create_images(void);
+extern int user_program_lookup_symtab(const char *path,
+                                      const uint8_t **symtab_out,
+                                      uint32_t *size_out,
+                                      const char **name_out);
 extern void user_program_runtime_yield(void);
 extern void user_program_busy_delay(int rounds);
 extern int hpc_runtime_wait_until_stopped(void);
@@ -408,6 +417,14 @@ extern void trap_test(void);
 extern void timer_init(void);
 extern void timer_handler(void);
 extern void do_syscall(struct context *cxt);
+extern void prof_init(void);
+extern void prof_init_hart(void);
+extern void prof_reset(void);
+extern int prof_dump(int verbose_trace);
+extern void prof_note_sched_reason(uint32_t reason);
+extern void prof_note_timer_sample(reg_t pc);
+extern void prof_note_schedule_event(int previous_task, int next_task,
+                                     int prev_pid, int next_pid, reg_t next_pc);
 
 // 软件定时器。
 struct timer {

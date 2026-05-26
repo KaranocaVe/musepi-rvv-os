@@ -244,6 +244,31 @@ int read_line(char *buf, unsigned int cap) {
       }
       continue;
     }
+    if (ch == 0x15) {
+      while (len > 0U) {
+        len--;
+        (void)write(1, "\b \b", 3U);
+      }
+      continue;
+    }
+    if (ch == 0x17) {
+      while (len > 0U && (buf[len - 1] == ' ' || buf[len - 1] == '\t')) {
+        len--;
+        (void)write(1, "\b \b", 3U);
+      }
+      while (len > 0U && buf[len - 1] != ' ' && buf[len - 1] != '\t') {
+        len--;
+        (void)write(1, "\b \b", 3U);
+      }
+      continue;
+    }
+    if (ch == 0x0c) {
+      (void)write(1, "\033[2J\033[H", 7U);
+      for (unsigned int i = 0; i < len; i++) {
+        (void)write(1, &buf[i], 1U);
+      }
+      continue;
+    }
     if (ch == '\n') {
       (void)write(1, "\n", 1U);
       buf[len] = '\0';

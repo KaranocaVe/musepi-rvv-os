@@ -213,6 +213,13 @@ static int sys_proc_getarg(int index, char *buf, uint32_t cap) {
   return proc_current_getarg(index, buf, cap);
 }
 
+static int sys_prof_reset(void) {
+  prof_reset();
+  return 0;
+}
+
+static int sys_prof_dump(int verbose_trace) { return prof_dump(verbose_trace); }
+
 static int sys_yield(void) {
   task_yield();
   return 0;
@@ -321,6 +328,12 @@ void do_syscall(struct context *cxt) {
   case SYS_proc_getarg:
     cxt->a0 =
         (reg_t)sys_proc_getarg((int)cxt->a0, (char *)cxt->a1, (uint32_t)cxt->a2);
+    break;
+  case SYS_prof_reset:
+    cxt->a0 = (reg_t)sys_prof_reset();
+    break;
+  case SYS_prof_dump:
+    cxt->a0 = (reg_t)sys_prof_dump((int)cxt->a0);
     break;
   case SYS_yield:
     cxt->a0 = (reg_t)sys_yield();

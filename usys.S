@@ -213,4 +213,18 @@ hpc_get_task_stats:
 	ecall
 	ret
 
+	.globl prof_reset_user
+	.balign 4
+prof_reset_user:
+	li	a7, SYS_prof_reset
+	ecall
+	ret
+
+	.globl prof_dump_user
+	.balign 4
+prof_dump_user:
+	li	a7, SYS_prof_dump
+	ecall
+	ret
+
 	.end

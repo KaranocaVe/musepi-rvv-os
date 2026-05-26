@@ -76,6 +76,8 @@ extern int hpc_set_policy(int policy);
 extern int hpc_get_policy(void);
 extern int hpc_get_stats(struct hpc_stats *stats);
 extern int hpc_get_task_stats(int task_id, struct hpc_task_stats *stats);
+extern int prof_reset_user(void);
+extern int prof_dump_user(int verbose_trace);
 extern int hpc_parallel_for(int begin, int end, int grain,
                             hpc_parallel_kernel_t kernel, void *arg);
 extern int hpc_barrier(void);
