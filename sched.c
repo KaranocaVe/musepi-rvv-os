@@ -1344,6 +1344,8 @@ void schedule(void) {
   int emit_smoke_stats;
   int previous;
   int next;
+  int prev_pid = -1;
+  int next_pid = -1;
 
   if (hart >= MAXNUM_CPU) {
     panic("schedule bad hart");
@@ -1352,11 +1354,15 @@ void schedule(void) {
   cycle_start = sched_cycle_now();
   spin_lock(&g_sched_lock);
   previous = g_current_task[hart];
+  if (previous >= 0) {
+    prev_pid = proc_pid_for_task_locked(previous);
+  }
   proc_prepare_schedule((int)hart, previous);
   task_make_ready_locked(previous);
 
   next = pick_next_task_for_policy_locked(hart);
   if (next >= 0) {
+    next_pid = proc_pid_for_task_locked(next);
     next_context = task_run_context_locked(hart, next, cycle_start);
   } else {
     g_current_task[hart] = -1;
@@ -1403,6 +1409,8 @@ void schedule(void) {
   }
 
   sched_validate_next_context_or_panic(hart, previous, next, next_context);
+  prof_note_schedule_event(previous, next, prev_pid, next_pid,
+                           next_context->pc);
   switch_to(next_context);
   panic("switch_to returned unexpectedly");
 }

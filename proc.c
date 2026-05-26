@@ -11,6 +11,9 @@ struct proc_image_ref {
   void *allocation;
   reg_t image_base;
   reg_t entry_pc;
+  const struct prog_symbol_entry *symtab;
+  uint32_t symtab_count;
+  char program_name[PROC_NAME_MAX];
   int refs;
 };
 
@@ -71,6 +74,23 @@ static int proc_program_flags_from_image_flags(uint16_t image_flags) {
     task_flags |= TASK_FLAG_MEMORY_BOUND;
   }
   return (int)task_flags;
+}
+
+static void proc_copy_symbol_name(char *dst, const char *src, uint32_t cap) {
+  uint32_t i = 0U;
+
+  if (dst == NULL || cap == 0U) {
+    return;
+  }
+  if (src == NULL) {
+    dst[0] = '\0';
+    return;
+  }
+  while (src[i] != '\0' && i + 1U < cap) {
+    dst[i] = src[i];
+    i++;
+  }
+  dst[i] = '\0';
 }
 
 static int proc_validate_program_image(const struct prog_image_header *header,
@@ -537,6 +557,28 @@ static int proc_load_image(const char *path, int cwd_inode,
   return 0;
 }
 
+static int proc_attach_symtab(struct proc_image_ref *image_ref,
+                              const uint8_t *symtab, uint32_t symtab_size,
+                              const char *program_name) {
+  if (image_ref == NULL) {
+    return -1;
+  }
+
+  image_ref->symtab = NULL;
+  image_ref->symtab_count = 0U;
+  proc_copy_name(image_ref->program_name, program_name);
+  if (symtab == NULL || symtab_size == 0U) {
+    return 0;
+  }
+  if ((symtab_size % sizeof(struct prog_symbol_entry)) != 0U) {
+    return -1;
+  }
+
+  image_ref->symtab = (const struct prog_symbol_entry *)symtab;
+  image_ref->symtab_count = symtab_size / (uint32_t)sizeof(struct prog_symbol_entry);
+  return 0;
+}
+
 static int proc_alloc_fd_locked(struct proc_entry *proc) {
   for (int fd = 3; fd < PROC_MAX_FDS; fd++) {
     if (proc->fds[fd].type == PROC_FD_NONE) {
@@ -643,6 +685,9 @@ int proc_spawn_init_image(const char *path, const char *name, uint32_t priority,
                           const char *const argv[]) {
   struct prog_image_header header;
   struct proc_image_ref *image_ref = NULL;
+  const uint8_t *symtab = NULL;
+  const char *program_name = name;
+  uint32_t symtab_size = 0U;
   uint32_t spawn_flags;
   int task_index;
   int pid;
@@ -651,6 +696,11 @@ int proc_spawn_init_image(const char *path, const char *name, uint32_t priority,
     return -1;
   }
   if (proc_load_image(path, 0, &header, &image_ref) != 0) {
+    return -1;
+  }
+  (void)user_program_lookup_symtab(path, &symtab, &symtab_size, &program_name);
+  if (proc_attach_symtab(image_ref, symtab, symtab_size, program_name) != 0) {
+    proc_release_image_ref(image_ref);
     return -1;
   }
 
@@ -677,7 +727,8 @@ int proc_spawn_init_image(const char *path, const char *name, uint32_t priority,
 
 int proc_spawn_image(const char *path, const char *name, uint32_t priority,
                      uint32_t flags, int parent_pid, int argc,
-                     const char *const argv[]) {
+                     const char *const argv[], const uint8_t *symtab,
+                     uint32_t symtab_size) {
   struct prog_image_header header;
   struct proc_image_ref *image_ref = NULL;
   uint32_t spawn_flags;
@@ -702,6 +753,10 @@ int proc_spawn_image(const char *path, const char *name, uint32_t priority,
   sched_unlock();
 
   if (proc_load_image(path, cwd_inode, &header, &image_ref) != 0) {
+    return -1;
+  }
+  if (proc_attach_symtab(image_ref, symtab, symtab_size, name) != 0) {
+    proc_release_image_ref(image_ref);
     return -1;
   }
 
@@ -768,6 +823,66 @@ int proc_spawn_shared_current_image_offset(reg_t entry_offset, const char *name,
     proc_release_image_ref(image_ref);
   }
   return pid;
+}
+
+int proc_find_symbol_for_pc(reg_t pc, char *name, uint32_t cap,
+                            reg_t *symbol_pc, uint32_t *symbol_size,
+                            int *pid_out, const char **prog_out) {
+  int found = -1;
+
+  sched_lock();
+  for (int i = 0; i < MAX_TASKS; i++) {
+    struct proc_image_ref *image_ref;
+
+    if (!g_procs[i].used || g_procs[i].image_ref == NULL) {
+      continue;
+    }
+    image_ref = g_procs[i].image_ref;
+    if (pc < image_ref->image_base) {
+      continue;
+    }
+    if (image_ref->symtab != NULL && image_ref->symtab_count != 0U) {
+      reg_t rel = pc - image_ref->image_base;
+
+      for (uint32_t j = 0; j < image_ref->symtab_count; j++) {
+        reg_t start = (reg_t)image_ref->symtab[j].value;
+        reg_t end = start + (reg_t)image_ref->symtab[j].size;
+
+        if (rel < start || rel >= end) {
+          continue;
+        }
+        if (name != NULL && cap != 0U) {
+          proc_copy_symbol_name(name, image_ref->symtab[j].name, cap);
+        }
+        if (symbol_pc != NULL) {
+          *symbol_pc = image_ref->image_base + start;
+        }
+        if (symbol_size != NULL) {
+          *symbol_size = image_ref->symtab[j].size;
+        }
+        if (pid_out != NULL) {
+          *pid_out = g_procs[i].pid;
+        }
+        if (prog_out != NULL) {
+          *prog_out = image_ref->program_name;
+        }
+        found = 0;
+        goto out;
+      }
+    }
+  }
+out:
+  sched_unlock();
+  return found;
+}
+
+int proc_pid_for_task_locked(int task_index) {
+  int proc_index = proc_index_for_task_locked(task_index);
+
+  if (proc_index < 0 || proc_index >= MAX_TASKS || !g_procs[proc_index].used) {
+    return -1;
+  }
+  return g_procs[proc_index].pid;
 }
 
 int proc_prepare_schedule(int hart, int previous_task_index) {
@@ -919,6 +1034,7 @@ int proc_waitpid(int pid, int *status) {
       return -1;
     }
     sched_unlock();
+    prof_note_sched_reason(4U);
     schedule();
     panic("proc_waitpid resumed unexpectedly");
   }
@@ -965,6 +1081,7 @@ void proc_exit_current(int status) {
   }
 
   proc_on_task_exit(task_index, status);
+  prof_note_sched_reason(5U);
   schedule();
   panic("proc_exit_current resumed unexpectedly");
 }

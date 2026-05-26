@@ -21,4 +21,12 @@ struct prog_image_header {
 #define PROG_IMAGE_FLAG_COMPUTE_BOUND 0x2U
 #define PROG_IMAGE_FLAG_MEMORY_BOUND 0x4U
 
+#define PROG_SYMBOL_NAME_MAX 31U
+
+struct prog_symbol_entry {
+  uint32_t value;
+  uint32_t size;
+  char name[PROG_SYMBOL_NAME_MAX + 1U];
+};
+
 #endif // __PROG_IMAGE_H__
