@@ -65,10 +65,12 @@ void secondary_hart_main(reg_t opaque) {
   reg_t hart = r_tp();
   (void)opaque;
   trap_init();
+  prof_init_hart();
   sched_init_hart();
   timer_init();
   plic_init();
   kprintf("secondary hart online hart=%d\n", (int)hart);
+  prof_note_sched_reason(1U);
   schedule();
 }
 
@@ -89,6 +91,8 @@ void start_kernel(reg_t opaque) {
 #ifdef CONFIG_RVV
   sched_rvv_init();
 #endif
+  prof_init();
+  prof_init_hart();
   sched_init();
   timer_init();
   plic_init();
@@ -105,6 +109,7 @@ void start_kernel(reg_t opaque) {
   boot_secondary_harts();
 
   sched_start();
+  prof_note_sched_reason(1U);
   schedule();
 
   uart_puts("Would not go here!\n");

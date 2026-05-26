@@ -90,12 +90,16 @@ reg_t trap_handler(reg_t epc, reg_t cause, struct context *cxt) {
     switch (cause_code) {
     case SCAUSE_SUPERVISOR_SOFTWARE_INTERRUPT:
       w_sip(r_sip() & ~SIP_SSIP);
+      prof_note_timer_sample(epc);
+      prof_note_sched_reason(2U);
       if (sched_can_preempt()) {
         schedule();
       }
       break;
     case SCAUSE_SUPERVISOR_TIMER_INTERRUPT:
+      prof_note_timer_sample(epc);
       timer_handler();
+      prof_note_sched_reason(3U);
       if (sched_can_preempt()) {
         schedule();
       }
