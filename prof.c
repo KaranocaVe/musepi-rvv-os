@@ -385,3 +385,155 @@ void prof_reset(void) {
   spin_unlock(&g_prof.lock);
 }
 
+void prof_note_sched_reason(uint32_t reason) {
+  reg_t hart = r_tp();
+
+  if (hart >= MAXNUM_CPU || g_prof.initialized == 0U) {
+    return;
+  }
+  spin_lock(&g_prof.lock);
+  g_prof.pending_sched_reason[hart] = reason;
+  spin_unlock(&g_prof.lock);
+}
+
+void prof_note_timer_sample(reg_t pc) {
+  reg_t hart = r_tp();
+  uint64_t cycle_now;
+  uint64_t instret_now;
+  uint64_t branch_now = 0U;
+  uint64_t backend_now = 0U;
+  uint64_t dcache_now = 0U;
+  uint64_t icache_now = 0U;
+  struct prof_hart_stats *stats;
+
+  if (hart >= MAXNUM_CPU || g_prof.initialized == 0U) {
+    return;
+  }
+
+  spin_lock(&g_prof.lock);
+  stats = &g_prof.harts[hart];
+  cycle_now = prof_read_cycle();
+  instret_now = prof_read_instret();
+  if ((stats->pmu_enabled_mask & PROF_PMU_BRANCH_MISSES) != 0U) {
+    branch_now = prof_read_counter_value(PROF_PMU_BRANCH_MISSES);
+  }
+  if ((stats->pmu_enabled_mask & PROF_PMU_BACKEND_STALLS) != 0U) {
+    backend_now = prof_read_counter_value(PROF_PMU_BACKEND_STALLS);
+  }
+  if ((stats->pmu_enabled_mask & PROF_PMU_DCACHE_MISSES) != 0U) {
+    dcache_now = prof_read_counter_value(PROF_PMU_DCACHE_MISSES);
+  }
+  if ((stats->pmu_enabled_mask & PROF_PMU_ICACHE_MISSES) != 0U) {
+    icache_now = prof_read_counter_value(PROF_PMU_ICACHE_MISSES);
+  }
+  if (stats->baseline_pending != 0U) {
+    prof_snapshot_local_hart_locked((int)hart);
+    prof_note_pc_sample_locked((int)hart, pc);
+    spin_unlock(&g_prof.lock);
+    return;
+  }
+  if (stats->last_cycle != 0U && cycle_now >= stats->last_cycle) {
+    stats->user_cycles += cycle_now - stats->last_cycle;
+  }
+  if (stats->last_instret != 0U && instret_now >= stats->last_instret) {
+    stats->user_instret += instret_now - stats->last_instret;
+  }
+  if ((stats->pmu_enabled_mask & PROF_PMU_BRANCH_MISSES) != 0U &&
+      branch_now >= stats->last_branch_misses) {
+    stats->branch_misses += branch_now - stats->last_branch_misses;
+  }
+  if ((stats->pmu_enabled_mask & PROF_PMU_BACKEND_STALLS) != 0U &&
+      backend_now >= stats->last_backend_stalls) {
+    stats->backend_stalls += backend_now - stats->last_backend_stalls;
+  }
+  if ((stats->pmu_enabled_mask & PROF_PMU_DCACHE_MISSES) != 0U &&
+      dcache_now >= stats->last_dcache_misses) {
+    stats->dcache_misses += dcache_now - stats->last_dcache_misses;
+  }
+  if ((stats->pmu_enabled_mask & PROF_PMU_ICACHE_MISSES) != 0U &&
+      icache_now >= stats->last_icache_misses) {
+    stats->icache_misses += icache_now - stats->last_icache_misses;
+  }
+  stats->last_cycle = cycle_now;
+  stats->last_instret = instret_now;
+  stats->last_branch_misses = branch_now;
+  stats->last_backend_stalls = backend_now;
+  stats->last_dcache_misses = dcache_now;
+  stats->last_icache_misses = icache_now;
+  prof_note_pc_sample_locked((int)hart, pc);
+  spin_unlock(&g_prof.lock);
+}
+
+void prof_note_schedule_event(int previous_task, int next_task, int prev_pid,
+                              int next_pid, reg_t next_pc) {
+  reg_t hart = r_tp();
+  uint32_t reason = PROF_SCHED_REASON_UNKNOWN;
+
+  if (hart >= MAXNUM_CPU || g_prof.initialized == 0U) {
+    return;
+  }
+
+  spin_lock(&g_prof.lock);
+  reason = g_prof.pending_sched_reason[hart];
+  if (reason == PROF_SCHED_REASON_UNKNOWN && previous_task < 0) {
+    reason = PROF_SCHED_REASON_BOOT;
+  }
+  g_prof.pending_sched_reason[hart] = PROF_SCHED_REASON_UNKNOWN;
+  prof_append_trace_locked((int)hart, previous_task, next_task, prev_pid, next_pid,
+                           reason, next_pc);
+  spin_unlock(&g_prof.lock);
+}
+
+int prof_dump(int verbose_trace) {
+  if (g_prof.initialized == 0U) {
+    return -1;
+  }
+
+  spin_lock(&g_prof.lock);
+  for (int hart = 0; hart < MAXNUM_CPU; hart++) {
+    struct prof_hart_stats *stats = &g_prof.harts[hart];
+
+    if (stats->pc_samples == 0U && stats->ring_count == 0U &&
+        stats->user_cycles == 0U && stats->user_instret == 0U &&
+        stats->branch_misses == 0U && stats->backend_stalls == 0U &&
+        stats->icache_misses == 0U && stats->dcache_misses == 0U) {
+      continue;
+    }
+    kprintf("prof-hart hart=%d samples=%d cycles=%ld instret=%ld branch_misses=%ld backend_stalls=%ld icache_misses=%ld dcache_misses=%ld result=ok\n",
+            hart, (int)stats->pc_samples, (long)stats->user_cycles,
+            (long)stats->user_instret, (long)stats->branch_misses,
+            (long)stats->backend_stalls, (long)stats->icache_misses,
+            (long)stats->dcache_misses);
+    for (int i = 0; i < PROF_PC_SAMPLE_BUCKETS; i++) {
+      if (stats->buckets[i].samples == 0U) {
+        continue;
+      }
+      kprintf("prof-sample hart=%d samples=%d pc=0x%lx symbol=%s program=%s pid=%d sympc=0x%lx symsz=%d\n",
+              hart, (int)stats->buckets[i].samples,
+              (unsigned long)stats->buckets[i].pc,
+              stats->buckets[i].symbol[0] != '\0' ? stats->buckets[i].symbol
+                                                  : "unknown",
+              stats->buckets[i].program[0] != '\0' ? stats->buckets[i].program
+                                                   : "unknown",
+              stats->buckets[i].pid,
+              (unsigned long)stats->buckets[i].symbol_pc,
+              (int)stats->buckets[i].symbol_size);
+    }
+    if (verbose_trace != 0) {
+      uint32_t begin = (stats->ring_head + PROF_TRACE_RING_CAP - stats->ring_count) %
+                       PROF_TRACE_RING_CAP;
+
+      for (uint32_t i = 0; i < stats->ring_count; i++) {
+        uint32_t slot = (begin + i) % PROF_TRACE_RING_CAP;
+        struct prof_trace_event *event = &stats->ring[slot];
+
+        kprintf("prof-trace hart=%d cycle=%ld reason=%s prev_task=%d next_task=%d prev_pid=%d next_pid=%d next_pc=0x%lx\n",
+                event->hart, (long)event->cycle, prof_reason_name(event->reason),
+                event->prev_task, event->next_task, event->prev_pid,
+                event->next_pid, (unsigned long)event->pc);
+      }
+    }
+  }
+  spin_unlock(&g_prof.lock);
+  return 0;
+}
