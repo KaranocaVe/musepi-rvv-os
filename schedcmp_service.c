@@ -1,6 +1,10 @@
 #include "task_runtime.h"
 #include "user_api.h"
 
+#ifndef USER_RUNTIME_CREATE_TASK_OR_PANIC
+#define USER_RUNTIME_CREATE_TASK_OR_PANIC user_runtime_create_task_or_panic
+#endif
+
 #ifdef CONFIG_RVV
 
 extern reg_t rvv_probe_expected_lane1(int fill_value);
@@ -120,7 +124,7 @@ static void sched_compare_vector_task(struct sched_compare_task_state *state) {
       seen_generation = (uint32_t)generation;
       rvv_probe_seed_registers(state->fill_value);
       for (uint32_t round = 0; round < RVV_TEST_ROUNDS_PER_ITERATION; round++) {
-        task_delay(TASK_REPORT_INTERVAL);
+        user_program_busy_delay((int)TASK_REPORT_INTERVAL);
         if (rvv_probe_validate_registers(state->fill_value) != 0) {
           failed = 1;
           break;
@@ -134,7 +138,7 @@ static void sched_compare_vector_task(struct sched_compare_task_state *state) {
       }
       (void)schedcmp_runtime_complete(generation, failed);
     }
-    task_delay(TASK_REPORT_INTERVAL);
+    user_program_busy_delay((int)TASK_REPORT_INTERVAL);
   }
 
   schedcmp_runtime_note_task_stopped();
@@ -172,7 +176,7 @@ static void task_sched_compare_rvv_i(void) {
 static void task_sched_compare_scalar_l1(void) {
   schedcmp_runtime_note_task_started();
   while (!schedcmp_runtime_is_shutdown()) {
-    task_delay(TASK_LOW_DELAY);
+    user_program_busy_delay(TASK_LOW_DELAY);
   }
   schedcmp_runtime_note_task_stopped();
   proc_exit(0);
@@ -181,7 +185,7 @@ static void task_sched_compare_scalar_l1(void) {
 static void task_sched_compare_scalar_l2(void) {
   schedcmp_runtime_note_task_started();
   while (!schedcmp_runtime_is_shutdown()) {
-    task_delay(TASK_MID_DELAY);
+    user_program_busy_delay(TASK_MID_DELAY);
   }
   schedcmp_runtime_note_task_stopped();
   proc_exit(0);
@@ -190,7 +194,7 @@ static void task_sched_compare_scalar_l2(void) {
 static void task_sched_compare_scalar_l4(void) {
   schedcmp_runtime_note_task_started();
   while (!schedcmp_runtime_is_shutdown()) {
-    task_delay(TASK_HIGH_DELAY);
+    user_program_busy_delay(TASK_HIGH_DELAY);
   }
   schedcmp_runtime_note_task_stopped();
   proc_exit(0);
@@ -212,14 +216,14 @@ int sched_compare_service_run(void) {
 
   schedcmp_runtime_reset();
   for (int i = 0; i < SCHED_COMPARE_VECTOR_TASKS; i++) {
-    user_runtime_create_task_or_panic(compare_rvv_entries[i], RVV_TEST_PRIORITY,
+    USER_RUNTIME_CREATE_TASK_OR_PANIC(compare_rvv_entries[i], RVV_TEST_PRIORITY,
                                       TASK_FLAG_VECTOR);
   }
-  user_runtime_create_task_or_panic(task_sched_compare_scalar_l1,
+  USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_scalar_l1,
                                     RVV_TEST_PRIORITY, 0U);
-  user_runtime_create_task_or_panic(task_sched_compare_scalar_l2,
+  USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_scalar_l2,
                                     RVV_TEST_PRIORITY, 0U);
-  user_runtime_create_task_or_panic(task_sched_compare_scalar_l4,
+  USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_scalar_l4,
                                     RVV_TEST_PRIORITY, 0U);
 
   for (int i = 0; i < SCHED_COMPARE_PHASES; i++) {
@@ -240,7 +244,7 @@ int sched_compare_service_run(void) {
     }
 
     while (schedcmp_runtime_completed_tasks() < SCHED_COMPARE_VECTOR_TASKS) {
-      task_delay(TASK_REPORT_INTERVAL);
+      user_program_busy_delay((int)TASK_REPORT_INTERVAL);
     }
 
     cycle_end = user_cycle_now();
