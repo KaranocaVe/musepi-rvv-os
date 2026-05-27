@@ -30,5 +30,8 @@
 #define SYS_stat 27
 #define SYS_sched_get_policy 28
 #define SYS_yield 29
+#define SYS_spawn_self_image_offset 30
+#define SYS_prof_reset 31
+#define SYS_prof_dump 32
 
 #endif // __SYSCALL_H__

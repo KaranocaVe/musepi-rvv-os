@@ -59,6 +59,9 @@ extern int getcwd(char *buf, unsigned int cap);
 extern int readdir(int fd, struct dirent *out);
 extern int stat(const char *path, struct stat *out);
 extern int spawn(const char *prog, int argc, const char *const argv[]);
+extern int spawn_self_image_offset(reg_t entry_offset, const char *name,
+                                   unsigned int priority, unsigned int flags,
+                                   int argc, const char *const argv[]);
 extern noreturn void proc_exit(int status);
 extern int waitpid(int pid, int *status);
 extern int kill(int pid);
@@ -73,6 +76,8 @@ extern int hpc_set_policy(int policy);
 extern int hpc_get_policy(void);
 extern int hpc_get_stats(struct hpc_stats *stats);
 extern int hpc_get_task_stats(int task_id, struct hpc_task_stats *stats);
+extern int prof_reset_user(void);
+extern int prof_dump_user(int verbose_trace);
 extern int hpc_parallel_for(int begin, int end, int grain,
                             hpc_parallel_kernel_t kernel, void *arg);
 extern int hpc_barrier(void);

@@ -30,7 +30,7 @@ void user_emit_kv_u64(const char *key, uint64_t value) {
     return;
   }
 
-  printf("%s=%lu\n", key, (unsigned long)value);
+  printf("%s=%ld\n", key, (long)value);
 }
 
 void user_emit_benchmark_contract_line(

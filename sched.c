@@ -89,6 +89,12 @@ static void *sched_alloc_rvv_storage_raw(void);
 static reg_t sched_align_rvv_area(reg_t address);
 static void sched_context_attach_rvv_area(struct context *context, void *raw);
 #endif
+static int task_create_slot_with_flags_common(task_entry_t entry, reg_t entry_pc,
+                                              int use_entry_pc,
+                                              uint32_t priority,
+                                              uint32_t flags,
+                                              int start_ready,
+                                              int *out_task_id);
 
 // ---------------------------------------------------------------------------
 // 2. context/idle helpers
@@ -542,7 +548,6 @@ static void task_make_ready_locked(int task_id) {
           cycle_now - g_tasks[task_id].last_start_cycle;
     }
     g_tasks[task_id].stats.preemptions++;
-    proc_on_task_stop(task_id);
     if (g_tasks[task_id].state == TASK_RUNNING) {
       g_tasks[task_id].state = TASK_READY;
       ready_queue_push_back(task_id);
@@ -559,7 +564,6 @@ static struct context *task_run_context_locked(reg_t hart, int task_id,
   g_tasks[task_id].stats.context_switches++;
   // tp 是用户态 gethid 快路径之外的 hart 标识，也供 task_bootstrap 使用。
   g_tasks[task_id].context.tp = hart;
-  proc_on_task_run(task_id);
   return &g_tasks[task_id].context;
 }
 
@@ -939,6 +943,10 @@ static int sched_should_emit_smoke_locked(void) {
 // 6. public scheduler API
 // ---------------------------------------------------------------------------
 
+void sched_lock(void) { spin_lock(&g_sched_lock); }
+
+void sched_unlock(void) { spin_unlock(&g_sched_lock); }
+
 // 初始化调度器全局状态，并初始化当前 hart 的本地调度状态。
 void sched_init(void) {
 #ifdef CONFIG_RVV
@@ -998,7 +1006,6 @@ void sched_init_hart(void) {
 void sched_start(void) {
   spin_lock(&g_sched_lock);
   sched_reset_stats_locked();
-  proc_reset_runtime_state_locked();
   g_preemption_enabled = 1;
   spin_unlock(&g_sched_lock);
 }
@@ -1121,8 +1128,12 @@ int sched_dump_stats(void) {
 }
 
 // 创建任务并指定调度优先级和任务标志。
-int task_create_slot_with_flags(task_entry_t entry, uint32_t priority,
-                                uint32_t flags) {
+static int task_create_slot_with_flags_common(task_entry_t entry, reg_t entry_pc,
+                                              int use_entry_pc,
+                                              uint32_t priority,
+                                              uint32_t flags,
+                                              int start_ready,
+                                              int *out_task_id) {
   void *stack_allocation;
 #ifdef CONFIG_RVV
   void *rvv_allocation = NULL;
@@ -1130,7 +1141,9 @@ int task_create_slot_with_flags(task_entry_t entry, uint32_t priority,
   reg_t stack_top;
   int task_id;
 
-  if (entry == NULL || priority == 0U) {
+  if ((use_entry_pc == 0 && entry == NULL) ||
+      (use_entry_pc != 0 && entry_pc == 0U) || priority == 0U ||
+      out_task_id == NULL) {
     return -1;
   }
 
@@ -1156,17 +1169,58 @@ int task_create_slot_with_flags(task_entry_t entry, uint32_t priority,
     spin_unlock(&g_sched_lock);
     kfree(stack_allocation);
 #ifdef CONFIG_RVV
-    kfree(rvv_allocation);
+    if (rvv_allocation != NULL) {
+      kfree(rvv_allocation);
+    }
 #endif
     return -1;
   }
 
-  task_init_ready(task_id, entry, stack_allocation, stack_top,
+  if (use_entry_pc != 0) {
+    task_init_ready_from_pc(task_id, entry_pc, stack_allocation, stack_top,
 #ifdef CONFIG_RVV
-                  rvv_allocation,
+                            rvv_allocation,
 #endif
-                  priority, flags);
+                            priority, flags);
+  } else {
+    task_init_ready(task_id, entry, stack_allocation, stack_top,
+#ifdef CONFIG_RVV
+                    rvv_allocation,
+#endif
+                    priority, flags);
+  }
+  if (!start_ready && g_tasks[task_id].state == TASK_READY) {
+    ready_queue_remove(task_id);
+    g_tasks[task_id].state = TASK_BLOCKED;
+  }
   spin_unlock(&g_sched_lock);
+
+  *out_task_id = task_id;
+  return 0;
+}
+
+int task_create_slot_with_flags_suspended(task_entry_t entry, uint32_t priority,
+                                          uint32_t flags) {
+  int task_id = -1;
+
+  if (task_create_slot_with_flags_common(entry, 0U, 0, priority, flags, 0,
+                                         &task_id) != 0) {
+    return -1;
+  }
+  return task_id;
+}
+
+int task_create_slot_with_flags(task_entry_t entry, uint32_t priority,
+                                uint32_t flags) {
+  int task_id = -1;
+
+  if (entry == NULL || priority == 0U) {
+    return -1;
+  }
+  if (task_create_slot_with_flags_common(entry, 0U, 0, priority, flags, 1,
+                                         &task_id) != 0) {
+    return -1;
+  }
   return task_id;
 }
 
@@ -1177,50 +1231,26 @@ int task_create_with_flags(task_entry_t entry, uint32_t priority,
 
 int task_create_slot_from_pc(reg_t entry_pc, uint32_t priority,
                              uint32_t flags) {
-  void *stack_allocation;
-#ifdef CONFIG_RVV
-  void *rvv_allocation = NULL;
-#endif
-  reg_t stack_top;
-  int task_id;
+  int task_id = -1;
 
   if (entry_pc == 0U || priority == 0U) {
     return -1;
   }
-
-  stack_allocation = kmalloc(TASK_STACK_SIZE + TASK_STACK_ALIGN - 1U);
-  if (stack_allocation == NULL) {
+  if (task_create_slot_with_flags_common(NULL, entry_pc, 1, priority, flags, 1,
+                                         &task_id) != 0) {
     return -1;
   }
-  stack_top = task_stack_top(stack_allocation);
+  return task_id;
+}
 
-#ifdef CONFIG_RVV
-  if ((flags & TASK_FLAG_VECTOR) != 0U) {
-    rvv_allocation = sched_alloc_rvv_storage_raw();
-    if (rvv_allocation == NULL) {
-      kfree(stack_allocation);
-      return -1;
-    }
-  }
-#endif
+int task_create_slot_from_pc_suspended(reg_t entry_pc, uint32_t priority,
+                                       uint32_t flags) {
+  int task_id = -1;
 
-  spin_lock(&g_sched_lock);
-  task_id = task_alloc_slot_locked();
-  if (task_id < 0) {
-    spin_unlock(&g_sched_lock);
-#ifdef CONFIG_RVV
-    kfree(rvv_allocation);
-#endif
-    kfree(stack_allocation);
+  if (task_create_slot_with_flags_common(NULL, entry_pc, 1, priority, flags, 0,
+                                         &task_id) != 0) {
     return -1;
   }
-
-  task_init_ready_from_pc(task_id, entry_pc, stack_allocation, stack_top,
-#ifdef CONFIG_RVV
-                          rvv_allocation,
-#endif
-                          priority, flags);
-  spin_unlock(&g_sched_lock);
   return task_id;
 }
 
@@ -1314,6 +1344,8 @@ void schedule(void) {
   int emit_smoke_stats;
   int previous;
   int next;
+  int prev_pid = -1;
+  int next_pid = -1;
 
   if (hart >= MAXNUM_CPU) {
     panic("schedule bad hart");
@@ -1322,11 +1354,15 @@ void schedule(void) {
   cycle_start = sched_cycle_now();
   spin_lock(&g_sched_lock);
   previous = g_current_task[hart];
+  if (previous >= 0) {
+    prev_pid = proc_pid_for_task_locked(previous);
+  }
   proc_prepare_schedule((int)hart, previous);
   task_make_ready_locked(previous);
 
   next = pick_next_task_for_policy_locked(hart);
   if (next >= 0) {
+    next_pid = proc_pid_for_task_locked(next);
     next_context = task_run_context_locked(hart, next, cycle_start);
   } else {
     g_current_task[hart] = -1;
@@ -1373,6 +1409,8 @@ void schedule(void) {
   }
 
   sched_validate_next_context_or_panic(hart, previous, next, next_context);
+  prof_note_schedule_event(previous, next, prev_pid, next_pid,
+                           next_context->pc);
   switch_to(next_context);
   panic("switch_to returned unexpectedly");
 }
@@ -1388,6 +1426,16 @@ void task_delay(volatile int count) {
 }
 
 int sched_current_task_index(void) {
+  sched_lock();
+  {
+    int current = sched_current_task_index_locked();
+
+    sched_unlock();
+    return current;
+  }
+}
+
+int sched_current_task_index_locked(void) {
   reg_t hart = r_tp();
 
   if (hart >= MAXNUM_CPU) {
@@ -1397,6 +1445,16 @@ int sched_current_task_index(void) {
 }
 
 int sched_task_state(int task_index) {
+  sched_lock();
+  {
+    int state = sched_task_state_locked(task_index);
+
+    sched_unlock();
+    return state;
+  }
+}
+
+int sched_task_state_locked(int task_index) {
   if (task_index < 0 || task_index >= g_task_count) {
     return PROC_STATE_UNUSED;
   }
@@ -1416,6 +1474,16 @@ int sched_task_state(int task_index) {
 }
 
 int sched_task_priority(int task_index) {
+  sched_lock();
+  {
+    int priority = sched_task_priority_locked(task_index);
+
+    sched_unlock();
+    return priority;
+  }
+}
+
+int sched_task_priority_locked(int task_index) {
   if (task_index < 0 || task_index >= g_task_count) {
     return -1;
   }
@@ -1423,18 +1491,50 @@ int sched_task_priority(int task_index) {
 }
 
 uint32_t sched_task_flags(int task_index) {
+  sched_lock();
+  {
+    uint32_t flags = sched_task_flags_locked(task_index);
+
+    sched_unlock();
+    return flags;
+  }
+}
+
+uint32_t sched_task_flags_locked(int task_index) {
   if (task_index < 0 || task_index >= g_task_count) {
     return 0U;
   }
   return g_tasks[task_index].flags;
 }
 
+int sched_task_active_on_any_hart_locked(int task_index) {
+  if (task_index < 0 || task_index >= g_task_count) {
+    return 0;
+  }
+
+  for (int hart = 0; hart < MAXNUM_CPU; hart++) {
+    if (g_current_task[hart] == task_index) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 int sched_set_task_state(int task_index, int state) {
+  sched_lock();
+  {
+    int rc = sched_set_task_state_locked(task_index, state);
+
+    sched_unlock();
+    return rc;
+  }
+}
+
+int sched_set_task_state_locked(int task_index, int state) {
   if (task_index < 0 || task_index >= g_task_count) {
     return -1;
   }
 
-  spin_lock(&g_sched_lock);
   if (g_tasks[task_index].in_ready_queue) {
     ready_queue_remove(task_index);
   }
@@ -1456,30 +1556,46 @@ int sched_set_task_state(int task_index, int state) {
     g_tasks[task_index].state = TASK_UNUSED;
     break;
   }
-  spin_unlock(&g_sched_lock);
   return 0;
 }
 
 int sched_wake_task(int task_index) {
+  sched_lock();
+  {
+    int rc = sched_wake_task_locked(task_index);
+
+    sched_unlock();
+    return rc;
+  }
+}
+
+int sched_wake_task_locked(int task_index) {
   if (task_index < 0 || task_index >= g_task_count) {
     return -1;
   }
 
-  spin_lock(&g_sched_lock);
   if (g_tasks[task_index].state == TASK_BLOCKED) {
     g_tasks[task_index].state = TASK_READY;
     ready_queue_push_back(task_index);
   }
-  spin_unlock(&g_sched_lock);
   return 0;
 }
 
 int sched_reap_task(int task_index) {
+  sched_lock();
+  {
+    int rc = sched_reap_task_locked(task_index);
+
+    sched_unlock();
+    return rc;
+  }
+}
+
+int sched_reap_task_locked(int task_index) {
   if (task_index < 0 || task_index >= g_task_count) {
     return -1;
   }
 
-  spin_lock(&g_sched_lock);
   if (g_tasks[task_index].in_ready_queue) {
     ready_queue_remove(task_index);
   }
@@ -1493,6 +1609,20 @@ int sched_reap_task(int task_index) {
 #endif
   task_clear(&g_tasks[task_index]);
   g_tasks[task_index].state = TASK_UNUSED;
-  spin_unlock(&g_sched_lock);
+  return 0;
+}
+
+int sched_resume_blocked_syscall_locked(int task_index, reg_t retval) {
+  if (task_index < 0 || task_index >= g_task_count) {
+    return -1;
+  }
+  if (g_tasks[task_index].state != TASK_BLOCKED) {
+    return -1;
+  }
+
+  g_tasks[task_index].context.a0 = retval;
+  g_tasks[task_index].context.pc += 4U;
+  g_tasks[task_index].state = TASK_READY;
+  ready_queue_push_back(task_index);
   return 0;
 }

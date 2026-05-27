@@ -107,6 +107,13 @@ spawn:
 	ecall
 	ret
 
+	.globl spawn_self_image_offset
+	.balign 4
+spawn_self_image_offset:
+	li	a7, SYS_spawn_self_image_offset
+	ecall
+	ret
+
 	.globl proc_exit
 	.balign 4
 proc_exit:
@@ -203,6 +210,20 @@ hpc_get_policy:
 	.balign 4
 hpc_get_task_stats:
 	li	a7, SYS_sched_get_task_stats
+	ecall
+	ret
+
+	.globl prof_reset_user
+	.balign 4
+prof_reset_user:
+	li	a7, SYS_prof_reset
+	ecall
+	ret
+
+	.globl prof_dump_user
+	.balign 4
+prof_dump_user:
+	li	a7, SYS_prof_dump
 	ecall
 	ret
 

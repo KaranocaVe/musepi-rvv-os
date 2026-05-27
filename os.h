@@ -9,6 +9,65 @@
 #include "riscv.h"
 #include "types.h"
 
+static inline void util_zero(void *ptr, size_t size) {
+  uint8_t *bytes = (uint8_t *)ptr;
+
+  if (ptr == NULL) {
+    return;
+  }
+  for (size_t i = 0; i < size; i++) {
+    bytes[i] = 0;
+  }
+}
+
+static inline int util_str_eq(const char *lhs, const char *rhs) {
+  int i = 0;
+
+  if (lhs == NULL || rhs == NULL) {
+    return 0;
+  }
+  while (lhs[i] != '\0' && rhs[i] != '\0') {
+    if (lhs[i] != rhs[i]) {
+      return 0;
+    }
+    i++;
+  }
+  return lhs[i] == rhs[i];
+}
+
+static inline int util_str_len(const char *s) {
+  int len = 0;
+
+  if (s == NULL) {
+    return 0;
+  }
+  while (s[len] != '\0') {
+    len++;
+  }
+  return len;
+}
+
+static inline int util_parse_int(const char *s) {
+  int sign = 1;
+  int value = 0;
+  int i = 0;
+
+  if (s == NULL) {
+    return 0;
+  }
+  if (s[0] == '-') {
+    sign = -1;
+    i++;
+  } else if (s[0] == '+') {
+    i++;
+  }
+  while (s[i] >= '0' && s[i] <= '9') {
+    value = value * 10 + (int)(s[i] - '0');
+    i++;
+  }
+  return value * sign;
+}
+
 // 串口与控制台输出。uart_read() 面向 read 系统调用，不绕过接收缓冲。
 extern int uart_putc(char ch);
 extern void uart_puts(const char *s);
@@ -73,6 +132,7 @@ enum proc_fd_type {
   PROC_FD_STDOUT = 2,
   PROC_FD_STDERR = 3,
   PROC_FD_MEMFS = 4,
+  PROC_FD_RESERVED = 5,
 };
 
 enum memfs_inode_type {
@@ -213,9 +273,20 @@ extern int sched_current_task_index(void);
 extern int sched_task_state(int task_index);
 extern int sched_task_priority(int task_index);
 extern uint32_t sched_task_flags(int task_index);
+extern void sched_lock(void);
+extern void sched_unlock(void);
+extern int sched_current_task_index_locked(void);
+extern int sched_task_state_locked(int task_index);
+extern int sched_task_priority_locked(int task_index);
+extern uint32_t sched_task_flags_locked(int task_index);
+extern int sched_task_active_on_any_hart_locked(int task_index);
 extern int sched_set_task_state(int task_index, int state);
+extern int sched_set_task_state_locked(int task_index, int state);
 extern int sched_wake_task(int task_index);
+extern int sched_wake_task_locked(int task_index);
 extern int sched_reap_task(int task_index);
+extern int sched_reap_task_locked(int task_index);
+extern int sched_resume_blocked_syscall_locked(int task_index, reg_t retval);
 extern void schedule(void);
 #ifdef CONFIG_RVV
 extern int sched_rvv_context_enabled(void);
@@ -228,8 +299,14 @@ extern int sched_rvv_context_corruption_mode(void);
 extern int task_create(task_entry_t entry, uint32_t priority);
 extern int task_create_with_flags(task_entry_t entry, uint32_t priority,
                                   uint32_t flags);
+extern int task_create_slot_with_flags_suspended(task_entry_t entry,
+                                                 uint32_t priority,
+                                                 uint32_t flags);
 extern int task_create_slot_with_flags(task_entry_t entry, uint32_t priority,
                                        uint32_t flags);
+extern int task_create_slot_from_pc_suspended(reg_t entry_pc,
+                                              uint32_t priority,
+                                              uint32_t flags);
 extern int task_create_slot_from_pc(reg_t entry_pc, uint32_t priority,
                                     uint32_t flags);
 extern int task_current_is_foreground(void);
@@ -239,17 +316,25 @@ extern void task_delay(volatile int count);
 // 进程与调度联动。
 extern void proc_init(void);
 extern void proc_init_hart(void);
-extern int proc_register_current(const char *name, uint32_t flags);
+extern int proc_spawn_init_task(task_entry_t entry, const char *name,
+                                uint32_t priority, uint32_t flags, int argc,
+                                const char *const argv[]);
 extern int proc_spawn(task_entry_t entry, const char *name, uint32_t priority,
                       uint32_t flags, int parent_pid, int argc,
                       const char *const argv[]);
 extern int proc_spawn_image(const char *path, const char *name,
                             uint32_t priority, uint32_t flags, int parent_pid,
-                            int argc, const char *const argv[]);
-extern void proc_task_bootstrap(int task_index);
-extern void proc_task_return(void);
-extern void proc_on_task_run(int task_index);
-extern void proc_on_task_stop(int task_index);
+                            int argc, const char *const argv[],
+                            const uint8_t *symtab, uint32_t symtab_size);
+extern int proc_spawn_init_image(const char *path, const char *name,
+                                 uint32_t priority, uint32_t flags, int argc,
+                                 const char *const argv[]);
+extern int proc_spawn_shared_current_image_offset(reg_t entry_offset,
+                                                  const char *name,
+                                                  uint32_t priority,
+                                                  uint32_t flags,
+                                                  int parent_pid, int argc,
+                                                  const char *const argv[]);
 extern int proc_prepare_schedule(int hart, int previous_task_index);
 extern void proc_on_task_exit(int task_index, int exit_status);
 extern int proc_current_pid(void);
@@ -258,6 +343,10 @@ extern int proc_current_task_index(void);
 extern int proc_current_is_foreground(void);
 extern int proc_current_argc(void);
 extern int proc_current_getarg(int index, char *buf, uint32_t cap);
+extern int proc_find_symbol_for_pc(reg_t pc, char *name, uint32_t cap,
+                                   reg_t *symbol_pc, uint32_t *symbol_size,
+                                   int *pid_out, const char **prog_out);
+extern int proc_pid_for_task_locked(int task_index);
 extern int proc_waitpid(int pid, int *status);
 extern int proc_kill(int pid);
 extern void proc_exit_current(int status);
@@ -273,31 +362,16 @@ extern int proc_getcwd(char *buf, uint32_t cap);
 extern void proc_notify_stdin_ready(void);
 extern int proc_try_exit_killed_current(void);
 
-// 供调度器和系统调用层使用的进程/任务查询。
-extern int proc_pick_task_to_run_locked(void);
-extern int proc_task_state_locked(int task_index);
-extern int proc_task_pid_locked(int task_index);
-extern int proc_task_should_run_locked(int task_index);
-extern int proc_find_runnable_foreground_locked(void);
-extern void proc_mark_ready_locked(int task_index);
-extern void proc_mark_running_locked(int task_index);
-extern void proc_mark_blocked_locked(int task_index);
+// 供调度器和系统调用层使用的进程/任务查询。调用方负责持有 sched lock。
 extern void proc_maybe_reap_killed_locked(int task_index);
-extern int proc_find_zombie_child_locked(int parent_pid, int target_pid,
-                                         int *child_task_index);
-extern int proc_find_waitable_child_locked(int parent_pid, int target_pid);
-extern int proc_parent_pid_locked(int task_index);
-extern int proc_is_shell_pid(int pid);
 extern int proc_task_cwd_locked(int task_index);
-extern void proc_set_task_cwd_locked(int task_index, int inode_index);
-extern void proc_reset_runtime_state_locked(void);
-extern void proc_copy_task_name_locked(int task_index, char *buf,
-                                       uint32_t cap);
-extern void proc_set_task_image_owned(int task_index, void *image_allocation);
 
 // 内存文件系统。
 extern void memfs_init(void);
 extern int memfs_open_at(int cwd_inode, const char *path, int flags);
+extern int memfs_lookup_at(int cwd_inode, const char *path);
+extern int memfs_create_file_at(int cwd_inode, const char *path);
+extern int memfs_truncate_inode(int inode_index);
 extern int memfs_mkdir_at(int cwd_inode, const char *path);
 extern int memfs_unlink_at(int cwd_inode, const char *path);
 extern int memfs_chdir_at(int cwd_inode, const char *path, int *out_inode);
@@ -317,7 +391,25 @@ extern int memfs_write_file_at(int cwd_inode, const char *path, const void *buf,
 extern int user_spawn_program(const char *prog, int argc,
                               const char *const argv[]);
 extern int user_program_create_images(void);
+extern int user_program_lookup_symtab(const char *path,
+                                      const uint8_t **symtab_out,
+                                      uint32_t *size_out,
+                                      const char **name_out);
 extern void user_program_runtime_yield(void);
+extern void user_program_busy_delay(int rounds);
+extern int hpc_runtime_wait_until_stopped(void);
+extern void schedcmp_runtime_reset(void);
+extern int schedcmp_runtime_begin_phase(int policy);
+extern int schedcmp_runtime_generation(void);
+extern int schedcmp_runtime_policy(void);
+extern int schedcmp_runtime_complete(int generation, int failed);
+extern int schedcmp_runtime_completed_tasks(void);
+extern int schedcmp_runtime_total_failures(void);
+extern void schedcmp_runtime_request_shutdown(void);
+extern int schedcmp_runtime_is_shutdown(void);
+extern void schedcmp_runtime_note_task_started(void);
+extern void schedcmp_runtime_note_task_stopped(void);
+extern int schedcmp_runtime_wait_until_stopped(void);
 
 // 陷入与异常。
 extern void trap_init(void);
@@ -325,6 +417,14 @@ extern void trap_test(void);
 extern void timer_init(void);
 extern void timer_handler(void);
 extern void do_syscall(struct context *cxt);
+extern void prof_init(void);
+extern void prof_init_hart(void);
+extern void prof_reset(void);
+extern int prof_dump(int verbose_trace);
+extern void prof_note_sched_reason(uint32_t reason);
+extern void prof_note_timer_sample(reg_t pc);
+extern void prof_note_schedule_event(int previous_task, int next_task,
+                                     int prev_pid, int next_pid, reg_t next_pc);
 
 // 软件定时器。
 struct timer {
