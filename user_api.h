@@ -84,6 +84,8 @@ extern int hpc_runtime_wait_until_ready(void);
 extern void hpc_runtime_reset(void);
 extern void hpc_runtime_request_shutdown(void);
 extern void hpc_worker_loop(int worker_id);
+extern int hpc_run_service(void);
+extern int schedcmp_run_service(void);
 extern int hpc_bench_run_series(struct bench_series_result *series,
                                 hpc_bench_hook_t prepare,
                                 hpc_bench_hook_t run,

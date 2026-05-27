@@ -162,16 +162,20 @@ SRCS_C = \
 	timer.c \
 	syscall.c \
 	hpc_runtime.c \
+	schedcmp_runtime.c \
 	hpc_bench.c \
 	hpc_emit.c \
+	hpc_service.c \
+	schedcmp_service.c \
 	userlib.c \
 	user_rvv.c \
 	user_programs.c \
-	user.c \
+	user_boot.c \
+	shell.c \
 
 OBJS_ASM := $(addprefix ${OUTPUT_PATH}/, $(patsubst %.S, %.o, ${SRCS_ASM}))
 OBJS_C   := $(addprefix ${OUTPUT_PATH}/, $(patsubst %.c, %.o, ${SRCS_C}))
-USERPROG_NAMES := echo spin cat writefile bench
+USERPROG_NAMES := echo spin cat writefile bench hpc schedcmp
 USERPROG_OUTPUT_DIR := $(OUTPUT_PATH)/userprog
 USERPROG_EMBED_DIR := $(OUTPUT_PATH)/embed
 USERPROG_ELFS := $(addprefix $(USERPROG_OUTPUT_DIR)/,$(addsuffix .elf,$(USERPROG_NAMES)))
@@ -317,6 +321,8 @@ ifeq ($(RVV),y)
 ${OUTPUT_PATH}/entry.o: CFLAGS += $(RVV_ARCH_CFLAGS)
 ${OUTPUT_PATH}/kernel.o: CFLAGS += $(RVV_ARCH_CFLAGS)
 ${OUTPUT_PATH}/user_rvv.o: CFLAGS += $(RVV_ARCH_CFLAGS)
+${OUTPUT_PATH}/hpc_service.o: CFLAGS += $(RVV_ARCH_CFLAGS)
+${OUTPUT_PATH}/schedcmp_service.o: CFLAGS += $(RVV_ARCH_CFLAGS)
 endif
 
 ifeq ($(QEMU_SUPPORTED),1)
