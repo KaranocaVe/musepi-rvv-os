@@ -8,21 +8,6 @@ static const char *rvv_status(void) {
 #endif
 }
 
-static int str_eq(const char *lhs, const char *rhs) {
-  int i = 0;
-
-  if (lhs == NULL || rhs == NULL) {
-    return 0;
-  }
-  while (lhs[i] != '\0' && rhs[i] != '\0') {
-    if (lhs[i] != rhs[i]) {
-      return 0;
-    }
-    i++;
-  }
-  return lhs[i] == rhs[i];
-}
-
 static const char *mode_name(enum user_mode mode) {
   if (mode == USER_MODE_SHELL) {
     return "shell";
@@ -37,7 +22,7 @@ static const char *mode_name(enum user_mode mode) {
 }
 
 enum sched_policy user_runtime_select_sched_policy(void) {
-  if (str_eq(TASK_SCHED_POLICY_NAME, "vector-aware")) {
+  if (util_str_eq(TASK_SCHED_POLICY_NAME, "vector-aware")) {
     return SCHED_POLICY_VECTOR_AWARE;
   }
 
@@ -45,14 +30,15 @@ enum sched_policy user_runtime_select_sched_policy(void) {
 }
 
 enum user_mode user_runtime_select_user_mode(void) {
-  if (str_eq(TASK_USER_MODE, "shell") || str_eq(TASK_USER_MODE, "legacy") ||
-      str_eq(TASK_USER_MODE, "interactive")) {
+  if (util_str_eq(TASK_USER_MODE, "shell") ||
+      util_str_eq(TASK_USER_MODE, "legacy") ||
+      util_str_eq(TASK_USER_MODE, "interactive")) {
     return USER_MODE_SHELL;
   }
-  if (str_eq(TASK_USER_MODE, "hpc")) {
+  if (util_str_eq(TASK_USER_MODE, "hpc")) {
     return USER_MODE_HPC_SMOKE;
   }
-  if (str_eq(TASK_USER_MODE, "sched-compare")) {
+  if (util_str_eq(TASK_USER_MODE, "sched-compare")) {
     return USER_MODE_SCHED_COMPARE;
   }
 
@@ -144,8 +130,8 @@ void os_main(void) {
       panic("unsupported user mode");
     }
 
-    if (proc_spawn_image(spawn_path, spawn_name, spawn_priority, spawn_flags, 0,
-                         0, NULL) < 0) {
+    if (proc_spawn_init_image(spawn_path, spawn_name, spawn_priority, spawn_flags,
+                              0, NULL) < 0) {
       panic("spawn mode program");
     }
   }

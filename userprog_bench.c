@@ -28,21 +28,6 @@ static int g_matvec_matrix[BENCH_MATVEC_ROWS * BENCH_MATVEC_COLS];
 static int g_matvec_vec[BENCH_MATVEC_COLS];
 static int g_matvec_out[BENCH_MATVEC_ROWS];
 
-static int str_eq_local(const char *lhs, const char *rhs) {
-  int i = 0;
-
-  if (lhs == NULL || rhs == NULL) {
-    return 0;
-  }
-  while (lhs[i] != '\0' && rhs[i] != '\0') {
-    if (lhs[i] != rhs[i]) {
-      return 0;
-    }
-    i++;
-  }
-  return lhs[i] == rhs[i];
-}
-
 static uint64_t bench_checksum_i32(const int *data, int length) {
   uint64_t checksum = 0U;
 
@@ -165,7 +150,7 @@ static int bench_memfs_roundtrip(void) {
   buf[payload_len] = '\0';
   (void)close(fd);
   (void)unlink(BENCH_FILE_PATH);
-  return str_eq_local(buf, payload) ? 0 : -1;
+  return util_str_eq(buf, payload) ? 0 : -1;
 }
 
 static void bench_cleanup_children(int child_pids[], int child_count) {

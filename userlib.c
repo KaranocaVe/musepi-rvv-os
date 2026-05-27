@@ -7,6 +7,19 @@
 static int g_scan_has_pushback = 0;
 static char g_scan_pushback = '\0';
 
+void *memcpy(void *dst, const void *src, unsigned int count) {
+  unsigned char *out = (unsigned char *)dst;
+  const unsigned char *in = (const unsigned char *)src;
+
+  if (dst == NULL || src == NULL) {
+    return dst;
+  }
+  for (unsigned int i = 0; i < count; i++) {
+    out[i] = in[i];
+  }
+  return dst;
+}
+
 // 判断字符是否为 scanf 需要跳过的空白字符。
 static int user_isspace(char ch) {
   return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f' ||
@@ -228,6 +241,31 @@ int read_line(char *buf, unsigned int cap) {
       if (len > 0U) {
         len--;
         (void)write(1, "\b \b", 3U);
+      }
+      continue;
+    }
+    if (ch == 0x15) {
+      while (len > 0U) {
+        len--;
+        (void)write(1, "\b \b", 3U);
+      }
+      continue;
+    }
+    if (ch == 0x17) {
+      while (len > 0U && (buf[len - 1] == ' ' || buf[len - 1] == '\t')) {
+        len--;
+        (void)write(1, "\b \b", 3U);
+      }
+      while (len > 0U && buf[len - 1] != ' ' && buf[len - 1] != '\t') {
+        len--;
+        (void)write(1, "\b \b", 3U);
+      }
+      continue;
+    }
+    if (ch == 0x0c) {
+      (void)write(1, "\033[2J\033[H", 7U);
+      for (unsigned int i = 0; i < len; i++) {
+        (void)write(1, &buf[i], 1U);
       }
       continue;
     }

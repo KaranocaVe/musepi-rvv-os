@@ -1,14 +1,5 @@
 #include "user_api.h"
 
-static int str_len_local(const char *s) {
-  int len = 0;
-
-  while (s != NULL && s[len] != '\0') {
-    len++;
-  }
-  return len;
-}
-
 void user_program_main(void) {
   char path[MEMFS_PATH_MAX];
   char arg[PROC_ARG_BYTES];
@@ -30,7 +21,7 @@ void user_program_main(void) {
     if (i != 1) {
       (void)write(fd, " ", 1U);
     }
-    (void)write(fd, arg, (unsigned int)str_len_local(arg));
+    (void)write(fd, arg, (unsigned int)util_str_len(arg));
   }
   (void)close(fd);
 }

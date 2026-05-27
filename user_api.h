@@ -59,6 +59,9 @@ extern int getcwd(char *buf, unsigned int cap);
 extern int readdir(int fd, struct dirent *out);
 extern int stat(const char *path, struct stat *out);
 extern int spawn(const char *prog, int argc, const char *const argv[]);
+extern int spawn_self_image_offset(reg_t entry_offset, const char *name,
+                                   unsigned int priority, unsigned int flags,
+                                   int argc, const char *const argv[]);
 extern noreturn void proc_exit(int status);
 extern int waitpid(int pid, int *status);
 extern int kill(int pid);
@@ -73,6 +76,8 @@ extern int hpc_set_policy(int policy);
 extern int hpc_get_policy(void);
 extern int hpc_get_stats(struct hpc_stats *stats);
 extern int hpc_get_task_stats(int task_id, struct hpc_task_stats *stats);
+extern int prof_reset_user(void);
+extern int prof_dump_user(int verbose_trace);
 extern int hpc_parallel_for(int begin, int end, int grain,
                             hpc_parallel_kernel_t kernel, void *arg);
 extern int hpc_barrier(void);
@@ -84,8 +89,6 @@ extern int hpc_runtime_wait_until_ready(void);
 extern void hpc_runtime_reset(void);
 extern void hpc_runtime_request_shutdown(void);
 extern void hpc_worker_loop(int worker_id);
-extern int hpc_run_service(void);
-extern int schedcmp_run_service(void);
 extern int hpc_bench_run_series(struct bench_series_result *series,
                                 hpc_bench_hook_t prepare,
                                 hpc_bench_hook_t run,

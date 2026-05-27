@@ -168,6 +168,40 @@ static inline struct sbiret sbi_ecall(long ext, long fid, long arg0, long arg1,
 #define SBI_EXT_TIME_SET_TIMER 0L
 #define SBI_EXT_HSM 0x48534dL
 #define SBI_EXT_HSM_HART_START 0L
+#define SBI_EXT_PMU 0x504D55L
+#define SBI_EXT_PMU_COUNTER_CFG_MATCH 0x2L
+#define SBI_EXT_PMU_COUNTER_START 0x3L
+#define SBI_EXT_PMU_COUNTER_STOP 0x4L
+
+#define SBI_PMU_EVENT_IDX_TYPE_OFFSET 16U
+#define SBI_PMU_EVENT_TYPE_HW 0x0U
+#define SBI_PMU_EVENT_TYPE_HW_CACHE 0x1U
+#define SBI_PMU_HW_BRANCH_MISSES 6U
+#define SBI_PMU_HW_STALLED_CYCLES_BACKEND 9U
+#define SBI_PMU_HW_CACHE_L1D 0U
+#define SBI_PMU_HW_CACHE_L1I 1U
+#define SBI_PMU_HW_CACHE_OP_READ 0U
+#define SBI_PMU_HW_CACHE_RESULT_MISS 1U
+#define SBI_PMU_EVENT_HW_CACHE_OPS_RESULT 0x1U
+#define SBI_PMU_EVENT_HW_CACHE_OPS_ID_OFFSET 1U
+#define SBI_PMU_EVENT_HW_CACHE_ID_OFFSET 3U
+#define SBI_PMU_CFG_FLAG_CLEAR_VALUE (1UL << 1)
+#define SBI_PMU_STOP_FLAG_RESET (1UL << 0)
+
+static inline uint64_t sbi_pmu_event_hw(unsigned long code) {
+  return ((uint64_t)SBI_PMU_EVENT_TYPE_HW << SBI_PMU_EVENT_IDX_TYPE_OFFSET) |
+         (uint64_t)code;
+}
+
+static inline uint64_t sbi_pmu_event_hw_cache(unsigned long cache_id,
+                                              unsigned long op_id,
+                                              unsigned long result_id) {
+  return ((uint64_t)SBI_PMU_EVENT_TYPE_HW_CACHE
+          << SBI_PMU_EVENT_IDX_TYPE_OFFSET) |
+         ((uint64_t)cache_id << SBI_PMU_EVENT_HW_CACHE_ID_OFFSET) |
+         ((uint64_t)op_id << SBI_PMU_EVENT_HW_CACHE_OPS_ID_OFFSET) |
+         ((uint64_t)result_id & SBI_PMU_EVENT_HW_CACHE_OPS_RESULT);
+}
 
 static inline struct sbiret sbi_set_timer(uint64_t stime_value) {
   return sbi_ecall(SBI_EXT_TIME, SBI_EXT_TIME_SET_TIMER, (long)stime_value, 0,
@@ -178,6 +212,31 @@ static inline struct sbiret sbi_hart_start(uint64_t hartid, uint64_t start_addr,
                                            uint64_t opaque) {
   return sbi_ecall(SBI_EXT_HSM, SBI_EXT_HSM_HART_START, (long)hartid,
                    (long)start_addr, (long)opaque, 0, 0, 0);
+}
+
+static inline struct sbiret sbi_pmu_ctr_cfg_match(unsigned long cidx_base,
+                                                  unsigned long cidx_mask,
+                                                  unsigned long flags,
+                                                  unsigned long event_idx,
+                                                  uint64_t event_data) {
+  return sbi_ecall(SBI_EXT_PMU, SBI_EXT_PMU_COUNTER_CFG_MATCH, (long)cidx_base,
+                   (long)cidx_mask, (long)flags, (long)event_idx,
+                   (long)event_data, 0);
+}
+
+static inline struct sbiret sbi_pmu_ctr_start(unsigned long cidx_base,
+                                              unsigned long cidx_mask,
+                                              unsigned long flags,
+                                              uint64_t initial_value) {
+  return sbi_ecall(SBI_EXT_PMU, SBI_EXT_PMU_COUNTER_START, (long)cidx_base,
+                   (long)cidx_mask, (long)flags, (long)initial_value, 0, 0);
+}
+
+static inline struct sbiret sbi_pmu_ctr_stop(unsigned long cidx_base,
+                                             unsigned long cidx_mask,
+                                             unsigned long flags) {
+  return sbi_ecall(SBI_EXT_PMU, SBI_EXT_PMU_COUNTER_STOP, (long)cidx_base,
+                   (long)cidx_mask, (long)flags, 0, 0, 0);
 }
 
 #define SSTATUS_SPP ((reg_t)1U << 8)

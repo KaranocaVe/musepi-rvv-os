@@ -161,12 +161,11 @@ SRCS_C = \
 	lock.c \
 	timer.c \
 	syscall.c \
+	prof.c \
 	hpc_runtime.c \
 	schedcmp_runtime.c \
 	hpc_bench.c \
 	hpc_emit.c \
-	hpc_service.c \
-	schedcmp_service.c \
 	userlib.c \
 	user_rvv.c \
 	user_programs.c \
@@ -181,9 +180,12 @@ USERPROG_EMBED_DIR := $(OUTPUT_PATH)/embed
 USERPROG_ELFS := $(addprefix $(USERPROG_OUTPUT_DIR)/,$(addsuffix .elf,$(USERPROG_NAMES)))
 USERPROG_IMGS := $(addprefix $(USERPROG_OUTPUT_DIR)/,$(addsuffix .img,$(USERPROG_NAMES)))
 USERPROG_BINS := $(addprefix $(USERPROG_OUTPUT_DIR)/,$(addsuffix .bin,$(USERPROG_NAMES)))
+USERPROG_SYMS := $(addprefix $(USERPROG_OUTPUT_DIR)/,$(addsuffix .sym,$(USERPROG_NAMES)))
 USERPROG_EMBED_SRCS := $(addprefix $(USERPROG_EMBED_DIR)/user_,$(addsuffix .S,$(USERPROG_NAMES)))
+USERPROG_SYM_EMBED_SRCS := $(addprefix $(USERPROG_EMBED_DIR)/user_,$(addsuffix _sym.S,$(USERPROG_NAMES)))
 USERPROG_EMBED_OBJS := $(addprefix $(USERPROG_EMBED_DIR)/user_,$(addsuffix .o,$(USERPROG_NAMES)))
-OBJS = ${OBJS_ASM} ${OBJS_C} $(USERPROG_EMBED_OBJS)
+USERPROG_SYM_EMBED_OBJS := $(addprefix $(USERPROG_EMBED_DIR)/user_,$(addsuffix _sym.o,$(USERPROG_NAMES)))
+OBJS = ${OBJS_ASM} ${OBJS_C} $(USERPROG_EMBED_OBJS) $(USERPROG_SYM_EMBED_OBJS)
 DEPS := $(OBJS:.o=.d)
 CONFIG_STAMP := $(OUTPUT_PATH)/.build-config
 CONFIG_STAMP_TMP := $(OUTPUT_PATH)/.build-config.tmp
@@ -272,18 +274,34 @@ ${ELF}: $(CONFIG_STAMP) ${OBJS}
 $(USERPROG_OUTPUT_DIR) $(USERPROG_EMBED_DIR):
 	@${MKDIR} $@
 
-$(USERPROG_OUTPUT_DIR)/%.elf: userprog_%.c userprog_runtime.c userlib.c usys.S format.c userprog.ld $(CONFIG_STAMP) | $(USERPROG_OUTPUT_DIR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 -c -o "$(USERPROG_OUTPUT_DIR)/$*.main.o" "userprog_$*.c"
+USERPROG_SUPPORT_COMMON := userprog_runtime.c userlib.c usys.S format.c
+USERPROG_SUPPORT_HPC := hpc_runtime.c hpc_bench.c hpc_emit.c user_rvv.c
+USERPROG_SUPPORT_SCHEDCMP := schedcmp_runtime.c user_rvv.c
+
+$(USERPROG_OUTPUT_DIR)/%.elf: userprog_%.c $(USERPROG_SUPPORT_COMMON) userprog.ld $(CONFIG_STAMP) | $(USERPROG_OUTPUT_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 $(if $(filter hpc schedcmp,$*),$(RVV_ARCH_CFLAGS),) -c -o "$(USERPROG_OUTPUT_DIR)/$*.main.o" "userprog_$*.c"
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 -c -o "$(USERPROG_OUTPUT_DIR)/runtime.o" userprog_runtime.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 -c -o "$(USERPROG_OUTPUT_DIR)/userlib.o" userlib.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 -c -o "$(USERPROG_OUTPUT_DIR)/format.o" format.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 -c -o "$(USERPROG_OUTPUT_DIR)/usys.o" usys.S
+	@if [ "$*" = "hpc" ]; then \
+		$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 $(RVV_ARCH_CFLAGS) -c -o "$(USERPROG_OUTPUT_DIR)/hpc_runtime.o" hpc_runtime.c; \
+		$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 -c -o "$(USERPROG_OUTPUT_DIR)/hpc_bench.o" hpc_bench.c; \
+		$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 -c -o "$(USERPROG_OUTPUT_DIR)/hpc_emit.o" hpc_emit.c; \
+		$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 $(RVV_ARCH_CFLAGS) -c -o "$(USERPROG_OUTPUT_DIR)/user_rvv.o" user_rvv.c; \
+	elif [ "$*" = "schedcmp" ]; then \
+		$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 -c -o "$(USERPROG_OUTPUT_DIR)/schedcmp_runtime.o" schedcmp_runtime.c; \
+		$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 -c -o "$(USERPROG_OUTPUT_DIR)/hpc_emit.o" hpc_emit.c; \
+		$(CC) $(CPPFLAGS) $(CFLAGS) -Os -ffunction-sections -fdata-sections -msmall-data-limit=0 $(RVV_ARCH_CFLAGS) -c -o "$(USERPROG_OUTPUT_DIR)/user_rvv.o" user_rvv.c; \
+	fi
 	$(LD) $(CFLAGS) -Wl,--gc-sections -nostdlib -Wl,-T,$(abspath userprog.ld) -o "$@" \
 		"$(USERPROG_OUTPUT_DIR)/$*.main.o" \
 		"$(USERPROG_OUTPUT_DIR)/runtime.o" \
 		"$(USERPROG_OUTPUT_DIR)/userlib.o" \
 		"$(USERPROG_OUTPUT_DIR)/format.o" \
-		"$(USERPROG_OUTPUT_DIR)/usys.o"
+		"$(USERPROG_OUTPUT_DIR)/usys.o" \
+		$(if $(filter hpc,$*),"$(USERPROG_OUTPUT_DIR)/hpc_runtime.o" "$(USERPROG_OUTPUT_DIR)/hpc_bench.o" "$(USERPROG_OUTPUT_DIR)/hpc_emit.o" "$(USERPROG_OUTPUT_DIR)/user_rvv.o",) \
+		$(if $(filter schedcmp,$*),"$(USERPROG_OUTPUT_DIR)/schedcmp_runtime.o" "$(USERPROG_OUTPUT_DIR)/hpc_emit.o" "$(USERPROG_OUTPUT_DIR)/user_rvv.o",)
 
 $(USERPROG_OUTPUT_DIR)/%.bin: $(USERPROG_OUTPUT_DIR)/%.elf | $(USERPROG_OUTPUT_DIR)
 	$(OBJCOPY) -O binary --only-section=.text --only-section=.rodata --only-section=.data "$<" "$@"
@@ -292,6 +310,12 @@ $(USERPROG_OUTPUT_DIR)/%.img: $(USERPROG_OUTPUT_DIR)/%.elf $(USERPROG_OUTPUT_DIR
 	python3 ./tools/build_user_program_image.py \
 		--elf "$<" \
 		--text-bin "$(USERPROG_OUTPUT_DIR)/$*.bin" \
+		--llvm-readelf "$(LLVM_READELF)" \
+		--out "$@"
+
+$(USERPROG_OUTPUT_DIR)/%.sym: $(USERPROG_OUTPUT_DIR)/%.elf | $(USERPROG_OUTPUT_DIR)
+	python3 ./tools/build_user_program_symbols.py \
+		--elf "$<" \
 		--llvm-readelf "$(LLVM_READELF)" \
 		--out "$@"
 
@@ -306,7 +330,21 @@ $(USERPROG_EMBED_DIR)/user_%.S: $(USERPROG_OUTPUT_DIR)/%.img | $(USERPROG_EMBED_
 		'g_userprog_$*_image_end:' \
 		> "$@"
 
+$(USERPROG_EMBED_DIR)/user_%_sym.S: $(USERPROG_OUTPUT_DIR)/%.sym | $(USERPROG_EMBED_DIR)
+	@printf '%s\n' \
+		'.section .rodata' \
+		'.balign 8' \
+		'.global g_userprog_$*_symtab' \
+		'.global g_userprog_$*_symtab_end' \
+		'g_userprog_$*_symtab:' \
+		'.incbin "$(abspath $(USERPROG_OUTPUT_DIR)/$*.sym)"' \
+		'g_userprog_$*_symtab_end:' \
+		> "$@"
+
 $(USERPROG_EMBED_DIR)/user_%.o: $(USERPROG_EMBED_DIR)/user_%.S | $(USERPROG_EMBED_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o "$@" "$<"
+
+$(USERPROG_EMBED_DIR)/user_%_sym.o: $(USERPROG_EMBED_DIR)/user_%_sym.S | $(USERPROG_EMBED_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o "$@" "$<"
 
 ${OUTPUT_PATH}/%.o : %.c $(CONFIG_STAMP) | ${OUTPUT_PATH}

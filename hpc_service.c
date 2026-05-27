@@ -1,6 +1,10 @@
 #include "task_runtime.h"
 #include "user_api.h"
 
+#ifndef USER_RUNTIME_CREATE_TASK_OR_PANIC
+#define USER_RUNTIME_CREATE_TASK_OR_PANIC user_runtime_create_task_or_panic
+#endif
+
 #ifdef CONFIG_RVV
 
 extern void vecadd_rvv_kernel_range(int worker_id, int begin, int end,
@@ -892,7 +896,7 @@ int hpc_service_run(void) {
     return -1;
   }
   for (int i = 0; i < HPC_SMOKE_WORKERS; i++) {
-    user_runtime_create_task_or_panic(worker_entries[i], HPC_WORKER_PRIORITY,
+    USER_RUNTIME_CREATE_TASK_OR_PANIC(worker_entries[i], HPC_WORKER_PRIORITY,
                                       TASK_FLAG_COMPUTE_BOUND |
                                           TASK_FLAG_VECTOR);
   }
