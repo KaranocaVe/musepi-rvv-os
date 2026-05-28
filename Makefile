@@ -223,6 +223,16 @@ K1_BUILD_DOCKERFILE ?= ./build/docker/Dockerfile.k1-cross
 K1_BUILD_DOCKER_WORKDIR ?= $(abspath .)
 UBOOT_K1_DOCKER_SCRIPT ?= ./build/docker/uboot-k1/build-uboot-k1.sh
 DOCKER ?= /usr/local/bin/docker
+CLANG_FORMAT ?= /opt/homebrew/opt/llvm/bin/clang-format
+RUFF ?= /opt/homebrew/Caskroom/miniconda/base/bin/ruff
+FMT_C_FILES := $(shell find . \
+	-path './third_party' -prune -o \
+	-path './out' -prune -o \
+	-type f \( -name '*.c' -o -name '*.h' \) -print)
+FMT_PY_FILES := $(shell find . \
+	-path './third_party' -prune -o \
+	-path './out' -prune -o \
+	-type f -name '*.py' -print)
 
 ifeq ($(PLATFORM),k1)
 # K1 的主交付物是可写卡的 SD 镜像；无显式目标时默认直接打包镜像。
@@ -408,6 +418,19 @@ endif
 .PHONY : code
 code: all
 	@${OBJDUMP} -S ${ELF} | less
+
+.PHONY : fmt
+fmt:
+	@if [ ! -x "$(CLANG_FORMAT)" ]; then \
+		echo "error: clang-format not found at $(CLANG_FORMAT)"; \
+		exit 1; \
+	fi
+	@"$(CLANG_FORMAT)" -i $(FMT_C_FILES)
+	@if [ -x "$(RUFF)" ] && [ -n "$(FMT_PY_FILES)" ]; then \
+		"$(RUFF)" format $(FMT_PY_FILES); \
+	elif [ -n "$(FMT_PY_FILES)" ]; then \
+		echo "warning: ruff not found at $(RUFF); skipping Python formatting"; \
+	fi
 
 .PHONY : opensbi-k1
 opensbi-k1:
