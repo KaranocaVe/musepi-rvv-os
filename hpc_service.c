@@ -139,6 +139,7 @@ static uint64_t g_hpc_matvec_parallel_cycles;
 static int g_hpc_dot_scalar_result;
 static int g_hpc_dot_rvv_result;
 static int g_hpc_dot_parallel_result;
+static int g_hpc_worker_pids[HPC_SMOKE_WORKERS];
 
 static void hpc_fail(void) {
   puts("hpc failed");
@@ -880,29 +881,90 @@ static void task_hpc_worker_5(void) { hpc_worker_loop(5); }
 static void task_hpc_worker_6(void) { hpc_worker_loop(6); }
 static void task_hpc_worker_7(void) { hpc_worker_loop(7); }
 
-int hpc_service_run(void) {
-  static task_entry_t const worker_entries[] = {
-      task_hpc_worker_0, task_hpc_worker_1, task_hpc_worker_2,
-      task_hpc_worker_3, task_hpc_worker_4, task_hpc_worker_5,
-      task_hpc_worker_6, task_hpc_worker_7,
-  };
+__attribute__((noinline)) static int hpc_spawn_worker_for_index(int index) {
+  if (index == 0) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_hpc_worker_0,
+                                             HPC_WORKER_PRIORITY,
+                                             TASK_FLAG_COMPUTE_BOUND |
+                                                 TASK_FLAG_VECTOR);
+  }
+  if (index == 1) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_hpc_worker_1,
+                                             HPC_WORKER_PRIORITY,
+                                             TASK_FLAG_COMPUTE_BOUND |
+                                                 TASK_FLAG_VECTOR);
+  }
+  if (index == 2) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_hpc_worker_2,
+                                             HPC_WORKER_PRIORITY,
+                                             TASK_FLAG_COMPUTE_BOUND |
+                                                 TASK_FLAG_VECTOR);
+  }
+  if (index == 3) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_hpc_worker_3,
+                                             HPC_WORKER_PRIORITY,
+                                             TASK_FLAG_COMPUTE_BOUND |
+                                                 TASK_FLAG_VECTOR);
+  }
+  if (index == 4) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_hpc_worker_4,
+                                             HPC_WORKER_PRIORITY,
+                                             TASK_FLAG_COMPUTE_BOUND |
+                                                 TASK_FLAG_VECTOR);
+  }
+  if (index == 5) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_hpc_worker_5,
+                                             HPC_WORKER_PRIORITY,
+                                             TASK_FLAG_COMPUTE_BOUND |
+                                                 TASK_FLAG_VECTOR);
+  }
+  if (index == 6) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_hpc_worker_6,
+                                             HPC_WORKER_PRIORITY,
+                                             TASK_FLAG_COMPUTE_BOUND |
+                                                 TASK_FLAG_VECTOR);
+  }
+  if (index == 7) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_hpc_worker_7,
+                                             HPC_WORKER_PRIORITY,
+                                             TASK_FLAG_COMPUTE_BOUND |
+                                                 TASK_FLAG_VECTOR);
+  }
 
+  return -1;
+}
+
+static void hpc_reap_workers(void) {
+  for (int i = 0; i < HPC_SMOKE_WORKERS; i++) {
+    if (g_hpc_worker_pids[i] > 0) {
+      int status = 0;
+
+      (void)waitpid(g_hpc_worker_pids[i], &status);
+      g_hpc_worker_pids[i] = 0;
+    }
+  }
+}
+
+int hpc_service_run(void) {
   hpc_runtime_reset();
   if (hpc_runtime_set_worker_count(HPC_SMOKE_WORKERS) != 0) {
     return -1;
   }
   for (int i = 0; i < HPC_SMOKE_WORKERS; i++) {
-    USER_RUNTIME_CREATE_TASK_OR_PANIC(worker_entries[i], HPC_WORKER_PRIORITY,
-                                      TASK_FLAG_COMPUTE_BOUND |
-                                          TASK_FLAG_VECTOR);
+    g_hpc_worker_pids[i] = hpc_spawn_worker_for_index(i);
+    if (g_hpc_worker_pids[i] < 0) {
+      return -1;
+    }
   }
   if (hpc_service_run_once() != 0) {
     hpc_runtime_request_shutdown();
     (void)hpc_runtime_wait_until_stopped();
+    hpc_reap_workers();
     return -1;
   }
   hpc_runtime_request_shutdown();
   (void)hpc_runtime_wait_until_stopped();
+  hpc_reap_workers();
   return 0;
 }
 

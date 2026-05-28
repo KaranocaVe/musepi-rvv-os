@@ -22,7 +22,7 @@ struct sched_compare_phase_result {
 };
 
 struct sched_compare_task_state {
-  const char *name;
+  char name[16];
   int fill_value;
 };
 
@@ -31,6 +31,8 @@ static struct sched_compare_task_state g_sched_compare_tasks[] = {
     {"CMP-RVV-D", 19}, {"CMP-RVV-E", 23}, {"CMP-RVV-F", 29},
     {"CMP-RVV-G", 31}, {"CMP-RVV-H", 37}, {"CMP-RVV-I", 41},
 };
+static int g_sched_compare_vector_pids[SCHED_COMPARE_VECTOR_TASKS];
+static int g_sched_compare_scalar_pids[SCHED_COMPARE_SCALAR_TASKS];
 
 static const char *sched_compare_policy_name(enum sched_policy policy) {
   return policy == SCHED_POLICY_VECTOR_AWARE ? "vector-aware" : "baseline";
@@ -179,6 +181,72 @@ static void task_sched_compare_rvv_i(void) {
   sched_compare_vector_task(&g_sched_compare_tasks[8]);
 }
 
+__attribute__((noinline)) static int
+sched_compare_spawn_vector_task_for_index(int index) {
+  if (index == 0) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_rvv_a,
+                                             RVV_TEST_PRIORITY,
+                                             TASK_FLAG_VECTOR);
+  }
+  if (index == 1) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_rvv_b,
+                                             RVV_TEST_PRIORITY,
+                                             TASK_FLAG_VECTOR);
+  }
+  if (index == 2) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_rvv_c,
+                                             RVV_TEST_PRIORITY,
+                                             TASK_FLAG_VECTOR);
+  }
+  if (index == 3) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_rvv_d,
+                                             RVV_TEST_PRIORITY,
+                                             TASK_FLAG_VECTOR);
+  }
+  if (index == 4) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_rvv_e,
+                                             RVV_TEST_PRIORITY,
+                                             TASK_FLAG_VECTOR);
+  }
+  if (index == 5) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_rvv_f,
+                                             RVV_TEST_PRIORITY,
+                                             TASK_FLAG_VECTOR);
+  }
+  if (index == 6) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_rvv_g,
+                                             RVV_TEST_PRIORITY,
+                                             TASK_FLAG_VECTOR);
+  }
+  if (index == 7) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_rvv_h,
+                                             RVV_TEST_PRIORITY,
+                                             TASK_FLAG_VECTOR);
+  }
+  if (index == 8) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_rvv_i,
+                                             RVV_TEST_PRIORITY,
+                                             TASK_FLAG_VECTOR);
+  }
+
+  return -1;
+}
+
+static void sched_compare_reap_worker_set(int *pids, int count) {
+  if (pids == NULL || count <= 0) {
+    return;
+  }
+
+  for (int i = 0; i < count; i++) {
+    if (pids[i] > 0) {
+      int status = 0;
+
+      (void)waitpid(pids[i], &status);
+      pids[i] = 0;
+    }
+  }
+}
+
 static void task_sched_compare_scalar_l1(void) {
   schedcmp_runtime_note_task_started();
   while (!schedcmp_runtime_is_shutdown()) {
@@ -207,33 +275,28 @@ static void task_sched_compare_scalar_l4(void) {
 }
 
 int sched_compare_service_run(void) {
-  static const enum sched_policy phases[SCHED_COMPARE_PHASES] = {
-      SCHED_POLICY_BASELINE,
-      SCHED_POLICY_VECTOR_AWARE,
-  };
-  static task_entry_t const compare_rvv_entries[] = {
-      task_sched_compare_rvv_a, task_sched_compare_rvv_b,
-      task_sched_compare_rvv_c, task_sched_compare_rvv_d,
-      task_sched_compare_rvv_e, task_sched_compare_rvv_f,
-      task_sched_compare_rvv_g, task_sched_compare_rvv_h,
-      task_sched_compare_rvv_i,
-  };
   struct sched_compare_phase_result phase_results[SCHED_COMPARE_PHASES];
 
   schedcmp_runtime_reset();
   for (int i = 0; i < SCHED_COMPARE_VECTOR_TASKS; i++) {
-    USER_RUNTIME_CREATE_TASK_OR_PANIC(compare_rvv_entries[i], RVV_TEST_PRIORITY,
-                                      TASK_FLAG_VECTOR);
+    g_sched_compare_vector_pids[i] = sched_compare_spawn_vector_task_for_index(i);
+    if (g_sched_compare_vector_pids[i] < 0) {
+      return -1;
+    }
   }
-  USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_scalar_l1,
-                                    RVV_TEST_PRIORITY, 0U);
-  USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_scalar_l2,
-                                    RVV_TEST_PRIORITY, 0U);
-  USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_scalar_l4,
-                                    RVV_TEST_PRIORITY, 0U);
+  g_sched_compare_scalar_pids[0] =
+      USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_scalar_l1,
+                                        RVV_TEST_PRIORITY, 0U);
+  g_sched_compare_scalar_pids[1] =
+      USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_scalar_l2,
+                                        RVV_TEST_PRIORITY, 0U);
+  g_sched_compare_scalar_pids[2] =
+      USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_scalar_l4,
+                                        RVV_TEST_PRIORITY, 0U);
 
   for (int i = 0; i < SCHED_COMPARE_PHASES; i++) {
-    enum sched_policy policy = phases[i];
+    enum sched_policy policy =
+        i == 0 ? SCHED_POLICY_BASELINE : SCHED_POLICY_VECTOR_AWARE;
     uint64_t cycle_begin;
     uint64_t cycle_end;
 
@@ -266,6 +329,10 @@ int sched_compare_service_run(void) {
     if (phase_results[i].total_failures != 0U) {
       schedcmp_runtime_request_shutdown();
       (void)schedcmp_runtime_wait_until_stopped();
+      sched_compare_reap_worker_set(g_sched_compare_vector_pids,
+                                    SCHED_COMPARE_VECTOR_TASKS);
+      sched_compare_reap_worker_set(g_sched_compare_scalar_pids,
+                                    SCHED_COMPARE_SCALAR_TASKS);
       return -1;
     }
   }
@@ -276,6 +343,10 @@ int sched_compare_service_run(void) {
   sched_compare_emit_summary(&phase_results[0], &phase_results[1]);
   schedcmp_runtime_request_shutdown();
   (void)schedcmp_runtime_wait_until_stopped();
+  sched_compare_reap_worker_set(g_sched_compare_vector_pids,
+                                SCHED_COMPARE_VECTOR_TASKS);
+  sched_compare_reap_worker_set(g_sched_compare_scalar_pids,
+                                SCHED_COMPARE_SCALAR_TASKS);
   return 0;
 }
 
