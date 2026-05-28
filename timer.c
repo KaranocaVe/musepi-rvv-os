@@ -210,7 +210,9 @@ void timer_delete(struct timer *timer) {
 }
 
 // 返回 hart0 维护的全局软件 tick 计数。
-uint32_t timer_tick_count(void) { return g_timer_ticks; }
+uint32_t timer_tick_count(void) {
+  return g_timer_ticks;
+}
 
 // 机器定时器中断处理函数，推进 tick 并重装当前 hart 的硬件定时器。
 void timer_handler(void) {

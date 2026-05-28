@@ -184,49 +184,40 @@ static void task_sched_compare_rvv_i(void) {
 __attribute__((noinline)) static int
 sched_compare_spawn_vector_task_for_index(int index) {
   if (index == 0) {
-    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_rvv_a,
-                                             RVV_TEST_PRIORITY,
-                                             TASK_FLAG_VECTOR);
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_sched_compare_rvv_a, RVV_TEST_PRIORITY, TASK_FLAG_VECTOR);
   }
   if (index == 1) {
-    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_rvv_b,
-                                             RVV_TEST_PRIORITY,
-                                             TASK_FLAG_VECTOR);
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_sched_compare_rvv_b, RVV_TEST_PRIORITY, TASK_FLAG_VECTOR);
   }
   if (index == 2) {
-    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_rvv_c,
-                                             RVV_TEST_PRIORITY,
-                                             TASK_FLAG_VECTOR);
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_sched_compare_rvv_c, RVV_TEST_PRIORITY, TASK_FLAG_VECTOR);
   }
   if (index == 3) {
-    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_rvv_d,
-                                             RVV_TEST_PRIORITY,
-                                             TASK_FLAG_VECTOR);
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_sched_compare_rvv_d, RVV_TEST_PRIORITY, TASK_FLAG_VECTOR);
   }
   if (index == 4) {
-    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_rvv_e,
-                                             RVV_TEST_PRIORITY,
-                                             TASK_FLAG_VECTOR);
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_sched_compare_rvv_e, RVV_TEST_PRIORITY, TASK_FLAG_VECTOR);
   }
   if (index == 5) {
-    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_rvv_f,
-                                             RVV_TEST_PRIORITY,
-                                             TASK_FLAG_VECTOR);
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_sched_compare_rvv_f, RVV_TEST_PRIORITY, TASK_FLAG_VECTOR);
   }
   if (index == 6) {
-    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_rvv_g,
-                                             RVV_TEST_PRIORITY,
-                                             TASK_FLAG_VECTOR);
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_sched_compare_rvv_g, RVV_TEST_PRIORITY, TASK_FLAG_VECTOR);
   }
   if (index == 7) {
-    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_rvv_h,
-                                             RVV_TEST_PRIORITY,
-                                             TASK_FLAG_VECTOR);
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_sched_compare_rvv_h, RVV_TEST_PRIORITY, TASK_FLAG_VECTOR);
   }
   if (index == 8) {
-    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_rvv_i,
-                                             RVV_TEST_PRIORITY,
-                                             TASK_FLAG_VECTOR);
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_sched_compare_rvv_i, RVV_TEST_PRIORITY, TASK_FLAG_VECTOR);
   }
 
   return -1;
@@ -279,20 +270,18 @@ int sched_compare_service_run(void) {
 
   schedcmp_runtime_reset();
   for (int i = 0; i < SCHED_COMPARE_VECTOR_TASKS; i++) {
-    g_sched_compare_vector_pids[i] = sched_compare_spawn_vector_task_for_index(i);
+    g_sched_compare_vector_pids[i] =
+        sched_compare_spawn_vector_task_for_index(i);
     if (g_sched_compare_vector_pids[i] < 0) {
       return -1;
     }
   }
-  g_sched_compare_scalar_pids[0] =
-      USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_scalar_l1,
-                                        RVV_TEST_PRIORITY, 0U);
-  g_sched_compare_scalar_pids[1] =
-      USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_scalar_l2,
-                                        RVV_TEST_PRIORITY, 0U);
-  g_sched_compare_scalar_pids[2] =
-      USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_scalar_l4,
-                                        RVV_TEST_PRIORITY, 0U);
+  g_sched_compare_scalar_pids[0] = USER_RUNTIME_CREATE_TASK_OR_PANIC(
+      task_sched_compare_scalar_l1, RVV_TEST_PRIORITY, 0U);
+  g_sched_compare_scalar_pids[1] = USER_RUNTIME_CREATE_TASK_OR_PANIC(
+      task_sched_compare_scalar_l2, RVV_TEST_PRIORITY, 0U);
+  g_sched_compare_scalar_pids[2] = USER_RUNTIME_CREATE_TASK_OR_PANIC(
+      task_sched_compare_scalar_l4, RVV_TEST_PRIORITY, 0U);
 
   for (int i = 0; i < SCHED_COMPARE_PHASES; i++) {
     enum sched_policy policy =
@@ -352,6 +341,8 @@ int sched_compare_service_run(void) {
 
 #else
 
-int sched_compare_service_run(void) { return -1; }
+int sched_compare_service_run(void) {
+  return -1;
+}
 
 #endif

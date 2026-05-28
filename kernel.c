@@ -10,7 +10,9 @@ static volatile reg_t g_boot_hart = (reg_t)(~(reg_t)0U);
 volatile uint32_t g_boot_claim __attribute__((section(".data"))) = 0U;
 volatile uint32_t g_boot_release_flag __attribute__((section(".data"))) = 0U;
 
-reg_t boot_hartid(void) { return g_boot_hart; }
+reg_t boot_hartid(void) {
+  return g_boot_hart;
+}
 
 #ifdef CONFIG_RVV
 static void rvv_smoke_test(void) {

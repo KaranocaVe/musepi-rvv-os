@@ -264,111 +264,88 @@
 .endm
 #endif
 
-.text
-
-/*
- * 所有陷入都进入这里。sscratch 始终保存当前 hart 的 struct context *，
- * t6 通过 csrrw 临时换出作为保存/恢复基址。
- */
-.globl trap_vector
-.balign 4
-trap_vector:
-	csrrw	t6, sscratch, t6
-	reg_save t6
-
-	mv	t5, t6
-	csrr	t6, sscratch
-	STORE	t6, 30*SIZE_REG(t5)
-
-	csrr	a0, sepc
-	STORE	a0, 31*SIZE_REG(t5)
-	csrr	a0, sstatus
-	STORE	a0, 32*SIZE_REG(t5)
-
-	csrw	sscratch, t5
-
-#ifdef CONFIG_RVV
-#ifndef CONFIG_RVV_CONTEXT_CORRUPT
-#endif
-#endif
-
-	/* 从 U-mode 陷入时，尽快切到当前 hart 独立的内核 trap 栈。 */
-	csrr	t0, sstatus
-	andi	t0, t0, (1 << 8)
-	bnez	t0, 1f
-	la	sp, g_kernel_trap_stacks
-	slli	t0, tp, 12
-	add	sp, sp, t0
-	li	t1, 4096
-	add	sp, sp, t1
-1:
-
-#ifdef CONFIG_RVV
-#ifndef CONFIG_RVV_CONTEXT_CORRUPT
-#endif
-#endif
-
-	csrr	a0, sepc
-	csrr	a1, scause
-	csrr	a2, sscratch
-	call	trap_handler
-
-	csrw	sepc, a0
-
-	csrr	t6, sscratch
-	reg_restore t6
-	sret
-
-/*
- * void switch_to(struct context *next);
- * a0 = next
- *
- * 当前任务现场总是由 trap_vector 保存。
- * switch_to() 只装载“下一个任务”的上下文，并用该上下文中的 pc/status
- * 决定 sret 返回地址、返回模式和中断状态。
- */
-.globl switch_to
-.balign 4
+	.section .text
+	.globl switch_to
 switch_to:
-	la	t2, g_last_switch_target
-	slli	t3, tp, 3
-	add	t2, t2, t3
-	STORE	a0, 0(t2)
-	csrci	sstatus, 0x2
+	/* a0 = next context, sscratch = current context */
+	csrr	t6, sscratch
+	beqz	t6, 1f
+	reg_save t6
+	STORE t6, 30*SIZE_REG(t6)
+
+	csrr	t0, sepc
+	STORE t0, 31*SIZE_REG(t6)
+	csrr	t0, sstatus
+	STORE t0, 32*SIZE_REG(t6)
+#ifdef CONFIG_RVV
+	andi	t1, t0, SSTATUS_VS_MASK
+	beqz	t1, 1f
+	rvv_save t6
+	li	t1, SSTATUS_VS_DIRTY
+	bne	t1, zero, 2f
+2:
+#endif
+1:
 	csrw	sscratch, a0
+
+	LOAD	t0, 32*SIZE_REG(a0)
+	li	t1, ~SSTATUS_SWITCH_MASK
+	and	t2, t0, t1
+	csrr	t3, sstatus
+	and	t3, t3, t1
+	or	t3, t3, t2
+	csrw	sstatus, t3
+
+#ifdef CONFIG_RVV
+	andi	t1, t0, SSTATUS_VS_MASK
+	beqz	t1, 3f
+	rvv_restore a0
+3:
+#endif
+
 	LOAD	t0, 31*SIZE_REG(a0)
 	csrw	sepc, t0
-	LOAD	t0, 32*SIZE_REG(a0)
-	li	t1, SSTATUS_SWITCH_MASK
-	csrc	sstatus, t1
-	and	t0, t0, t1
-	csrs	sstatus, t0
-#ifdef CONFIG_RVV
-#ifndef CONFIG_RVV_CONTEXT_CORRUPT
-	la	t2, g_rvv_switch_save_context
-	slli	t3, tp, 3
-	add	t2, t2, t3
-	LOAD	t4, 0(t2)
-	beqz	t4, 1f
-	mv	t6, t4
-	rvv_save t6
-	mv	a0, t6
-	call	sched_note_vector_save
-1:
-	la	t2, g_rvv_switch_restore_needed
-	slli	t3, tp, 3
-	add	t2, t2, t3
-	LOAD	t4, 0(t2)
-	beqz	t4, 1f
-	csrr	t6, sscratch
-	rvv_restore t6
-	mv	a0, t6
-	call	sched_note_vector_restore
-1:
-#endif
-#endif
-	csrr	t6, sscratch
-	reg_restore t6
+
+	reg_restore a0
 	sret
 
-	.end
+	.globl trap_vector
+trap_vector:
+	csrrw	t6, sscratch, t6
+	beqz	t6, .Ltrap_noctx
+	reg_save t6
+	STORE t6, 30*SIZE_REG(t6)
+	csrr	t0, sepc
+	STORE t0, 31*SIZE_REG(t6)
+	csrr	t0, sstatus
+	STORE t0, 32*SIZE_REG(t6)
+#ifdef CONFIG_RVV
+	andi	t1, t0, SSTATUS_VS_MASK
+	beqz	t1, .Ltrap_call
+	rvv_save t6
+#endif
+.Ltrap_call:
+	mv	a0, t6
+	call kerneltrap
+	csrw	sscratch, a0
+	LOAD	t0, 32*SIZE_REG(a0)
+	li	t1, ~SSTATUS_SWITCH_MASK
+	and	t2, t0, t1
+	csrr	t3, sstatus
+	and	t3, t3, t1
+	or	t3, t3, t2
+	csrw	sstatus, t3
+#ifdef CONFIG_RVV
+	andi	t1, t0, SSTATUS_VS_MASK
+	beqz	t1, .Ltrap_restore_done
+	rvv_restore a0
+.Ltrap_restore_done:
+#endif
+	LOAD	t0, 31*SIZE_REG(a0)
+	csrw	sepc, t0
+	reg_restore a0
+	sret
+
+.Ltrap_noctx:
+	call kerneltrap_panic
+	j .Ltrap_noctx

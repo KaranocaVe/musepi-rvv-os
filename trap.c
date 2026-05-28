@@ -51,7 +51,9 @@ static void trigger_illegal_instruction(void) {
 }
 
 // 触发断点异常，用于异常实验。
-static void trigger_breakpoint(void) { asm volatile("ebreak\n"); }
+static void trigger_breakpoint(void) {
+  asm volatile("ebreak\n");
+}
 
 // 处理 PLIC 外部中断，目前只接收 UART0 输入。
 static void external_interrupt_handler(void) {

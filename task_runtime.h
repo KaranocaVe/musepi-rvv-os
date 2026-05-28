@@ -51,8 +51,7 @@ enum user_mode {
 extern enum sched_policy user_runtime_select_sched_policy(void);
 extern enum user_mode user_runtime_select_user_mode(void);
 extern int user_runtime_create_task_or_panic(task_entry_t entry,
-                                             uint32_t priority,
-                                             uint32_t flags);
+                                             uint32_t priority, uint32_t flags);
 extern void shell_start(void);
 
 #endif // __TASK_RUNTIME_H__

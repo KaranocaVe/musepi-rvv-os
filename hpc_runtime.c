@@ -44,9 +44,13 @@ static void hpc_cpu_relax(int count) {
   }
 }
 
-static void hpc_store_fence(void) { __sync_synchronize(); }
+static void hpc_store_fence(void) {
+  __sync_synchronize();
+}
 
-static int hpc_min_int(int lhs, int rhs) { return lhs < rhs ? lhs : rhs; }
+static int hpc_min_int(int lhs, int rhs) {
+  return lhs < rhs ? lhs : rhs;
+}
 
 static int hpc_clamp_workers(void) {
   int workers = HPC_MAX_WORKERS;

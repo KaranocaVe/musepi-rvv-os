@@ -872,63 +872,71 @@ static int hpc_service_run_once(void) {
   return 0;
 }
 
-static void task_hpc_worker_0(void) { hpc_worker_loop(0); }
-static void task_hpc_worker_1(void) { hpc_worker_loop(1); }
-static void task_hpc_worker_2(void) { hpc_worker_loop(2); }
-static void task_hpc_worker_3(void) { hpc_worker_loop(3); }
-static void task_hpc_worker_4(void) { hpc_worker_loop(4); }
-static void task_hpc_worker_5(void) { hpc_worker_loop(5); }
-static void task_hpc_worker_6(void) { hpc_worker_loop(6); }
-static void task_hpc_worker_7(void) { hpc_worker_loop(7); }
+static void task_hpc_worker_0(void) {
+  hpc_worker_loop(0);
+}
+static void task_hpc_worker_1(void) {
+  hpc_worker_loop(1);
+}
+static void task_hpc_worker_2(void) {
+  hpc_worker_loop(2);
+}
+static void task_hpc_worker_3(void) {
+  hpc_worker_loop(3);
+}
+static void task_hpc_worker_4(void) {
+  hpc_worker_loop(4);
+}
+static void task_hpc_worker_5(void) {
+  hpc_worker_loop(5);
+}
+static void task_hpc_worker_6(void) {
+  hpc_worker_loop(6);
+}
+static void task_hpc_worker_7(void) {
+  hpc_worker_loop(7);
+}
 
 __attribute__((noinline)) static int hpc_spawn_worker_for_index(int index) {
   if (index == 0) {
-    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_hpc_worker_0,
-                                             HPC_WORKER_PRIORITY,
-                                             TASK_FLAG_COMPUTE_BOUND |
-                                                 TASK_FLAG_VECTOR);
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_hpc_worker_0, HPC_WORKER_PRIORITY,
+        TASK_FLAG_COMPUTE_BOUND | TASK_FLAG_VECTOR);
   }
   if (index == 1) {
-    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_hpc_worker_1,
-                                             HPC_WORKER_PRIORITY,
-                                             TASK_FLAG_COMPUTE_BOUND |
-                                                 TASK_FLAG_VECTOR);
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_hpc_worker_1, HPC_WORKER_PRIORITY,
+        TASK_FLAG_COMPUTE_BOUND | TASK_FLAG_VECTOR);
   }
   if (index == 2) {
-    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_hpc_worker_2,
-                                             HPC_WORKER_PRIORITY,
-                                             TASK_FLAG_COMPUTE_BOUND |
-                                                 TASK_FLAG_VECTOR);
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_hpc_worker_2, HPC_WORKER_PRIORITY,
+        TASK_FLAG_COMPUTE_BOUND | TASK_FLAG_VECTOR);
   }
   if (index == 3) {
-    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_hpc_worker_3,
-                                             HPC_WORKER_PRIORITY,
-                                             TASK_FLAG_COMPUTE_BOUND |
-                                                 TASK_FLAG_VECTOR);
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_hpc_worker_3, HPC_WORKER_PRIORITY,
+        TASK_FLAG_COMPUTE_BOUND | TASK_FLAG_VECTOR);
   }
   if (index == 4) {
-    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_hpc_worker_4,
-                                             HPC_WORKER_PRIORITY,
-                                             TASK_FLAG_COMPUTE_BOUND |
-                                                 TASK_FLAG_VECTOR);
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_hpc_worker_4, HPC_WORKER_PRIORITY,
+        TASK_FLAG_COMPUTE_BOUND | TASK_FLAG_VECTOR);
   }
   if (index == 5) {
-    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_hpc_worker_5,
-                                             HPC_WORKER_PRIORITY,
-                                             TASK_FLAG_COMPUTE_BOUND |
-                                                 TASK_FLAG_VECTOR);
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_hpc_worker_5, HPC_WORKER_PRIORITY,
+        TASK_FLAG_COMPUTE_BOUND | TASK_FLAG_VECTOR);
   }
   if (index == 6) {
-    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_hpc_worker_6,
-                                             HPC_WORKER_PRIORITY,
-                                             TASK_FLAG_COMPUTE_BOUND |
-                                                 TASK_FLAG_VECTOR);
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_hpc_worker_6, HPC_WORKER_PRIORITY,
+        TASK_FLAG_COMPUTE_BOUND | TASK_FLAG_VECTOR);
   }
   if (index == 7) {
-    return USER_RUNTIME_CREATE_TASK_OR_PANIC(task_hpc_worker_7,
-                                             HPC_WORKER_PRIORITY,
-                                             TASK_FLAG_COMPUTE_BOUND |
-                                                 TASK_FLAG_VECTOR);
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_hpc_worker_7, HPC_WORKER_PRIORITY,
+        TASK_FLAG_COMPUTE_BOUND | TASK_FLAG_VECTOR);
   }
 
   return -1;
@@ -970,6 +978,8 @@ int hpc_service_run(void) {
 
 #else
 
-int hpc_service_run(void) { return -1; }
+int hpc_service_run(void) {
+  return -1;
+}
 
 #endif

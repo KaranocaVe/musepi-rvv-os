@@ -12,7 +12,9 @@ struct schedcmp_runtime_state {
 
 static struct schedcmp_runtime_state g_schedcmp_runtime;
 
-static void schedcmp_runtime_fence(void) { __sync_synchronize(); }
+static void schedcmp_runtime_fence(void) {
+  __sync_synchronize();
+}
 
 void schedcmp_runtime_reset(void) {
   g_schedcmp_runtime.generation = 0U;
@@ -44,7 +46,9 @@ int schedcmp_runtime_generation(void) {
   return (int)g_schedcmp_runtime.generation;
 }
 
-int schedcmp_runtime_policy(void) { return g_schedcmp_runtime.policy; }
+int schedcmp_runtime_policy(void) {
+  return g_schedcmp_runtime.policy;
+}
 
 int schedcmp_runtime_complete(int generation, int failed) {
   if (generation <= 0 || generation != (int)g_schedcmp_runtime.generation) {
