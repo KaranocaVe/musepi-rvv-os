@@ -172,10 +172,6 @@ static void bench_cleanup_children(int child_pids[], int child_count) {
 }
 
 void user_program_main(void) {
-  static const char *const helper_argvs[BENCH_HELPER_CHILDREN] = {
-      BENCH_HELPER_LOOPS_A,
-      BENCH_HELPER_LOOPS_B,
-  };
   int child_pids[BENCH_HELPER_CHILDREN] = {-1, -1};
   int child_count = 0;
   uint64_t checksum;
@@ -187,7 +183,10 @@ void user_program_main(void) {
   }
 
   for (int i = 0; i < BENCH_HELPER_CHILDREN; i++) {
-    child_pids[i] = spawn("/bin/spin", 1, &helper_argvs[i]);
+    const char *helper_arg =
+        (i == 0) ? BENCH_HELPER_LOOPS_A : BENCH_HELPER_LOOPS_B;
+
+    child_pids[i] = spawn("/bin/spin", 1, &helper_arg);
     if (child_pids[i] < 0) {
       bench_cleanup_children(child_pids, child_count);
       puts("bench failed");

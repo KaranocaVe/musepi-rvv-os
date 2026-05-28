@@ -87,11 +87,12 @@ static void emit_mode_armed(enum user_mode mode) {
           TASK_PROFILE_NAME);
 }
 
-void user_runtime_create_task_or_panic(task_entry_t entry, uint32_t priority,
-                                       uint32_t flags) {
+int user_runtime_create_task_or_panic(task_entry_t entry, uint32_t priority,
+                                      uint32_t flags) {
   if (task_create_with_flags(entry, priority, flags) != 0) {
     panic("task_create failed");
   }
+  return 0;
 }
 
 void os_main(void) {
