@@ -25,7 +25,9 @@ void _start(void) {
   proc_exit(0);
 }
 
-void user_program_runtime_yield(void) { (void)yield(); }
+void user_program_runtime_yield(void) {
+  (void)yield();
+}
 
 void user_program_busy_delay(int rounds) {
   if (rounds <= 0) {

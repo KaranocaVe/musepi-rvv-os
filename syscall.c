@@ -23,9 +23,13 @@ static int sys_gethid(unsigned int *ptr_hid) {
   return 0;
 }
 
-static int sys_getpid(void) { return proc_current_pid(); }
+static int sys_getpid(void) {
+  return proc_current_pid();
+}
 
-static int sys_getppid(void) { return proc_current_ppid(); }
+static int sys_getppid(void) {
+  return proc_current_ppid();
+}
 
 // 将用户缓冲区内容写到目标 fd。
 static int sys_write(int fd, const char *buf, uint32_t count) {
@@ -63,7 +67,9 @@ static int sys_stats_reset(void) {
   return 0;
 }
 
-static int sys_stats_dump(void) { return sched_dump_stats(); }
+static int sys_stats_dump(void) {
+  return sched_dump_stats();
+}
 
 static int sys_sched_set_policy(int policy) {
   if (policy != (int)SCHED_POLICY_BASELINE &&
@@ -74,7 +80,9 @@ static int sys_sched_set_policy(int policy) {
   return sched_set_policy((enum sched_policy)policy);
 }
 
-static int sys_sched_get_policy(void) { return (int)sched_get_policy(); }
+static int sys_sched_get_policy(void) {
+  return (int)sched_get_policy();
+}
 
 static int sys_sched_get_stats(struct hpc_stats *stats) {
   struct scheduler_stats kernel_stats;
@@ -135,7 +143,9 @@ static int sys_open(const char *path, int flags) {
   return proc_fd_open(path, flags);
 }
 
-static int sys_close(int fd) { return proc_fd_close(fd); }
+static int sys_close(int fd) {
+  return proc_fd_close(fd);
+}
 
 static int sys_lseek(int fd, int offset, int whence) {
   return proc_fd_lseek(fd, offset, whence);
@@ -167,9 +177,13 @@ static int sys_unlink(const char *path) {
   return memfs_unlink_at(cwd, path);
 }
 
-static int sys_chdir(const char *path) { return proc_chdir(path); }
+static int sys_chdir(const char *path) {
+  return proc_chdir(path);
+}
 
-static int sys_getcwd(char *buf, uint32_t cap) { return proc_getcwd(buf, cap); }
+static int sys_getcwd(char *buf, uint32_t cap) {
+  return proc_getcwd(buf, cap);
+}
 
 static int sys_readdir(int fd, struct dirent *out) {
   return proc_fd_readdir(fd, out);
@@ -210,13 +224,17 @@ static int sys_waitpid(int pid, int *status) {
   return proc_waitpid(pid, status);
 }
 
-static int sys_kill(int pid) { return proc_kill(pid); }
+static int sys_kill(int pid) {
+  return proc_kill(pid);
+}
 
 static int sys_ps(struct proc_info *buf, int max_count) {
   return proc_list(buf, max_count);
 }
 
-static int sys_proc_argc(void) { return proc_current_argc(); }
+static int sys_proc_argc(void) {
+  return proc_current_argc();
+}
 
 static int sys_proc_getarg(int index, char *buf, uint32_t cap) {
   return proc_current_getarg(index, buf, cap);
@@ -227,7 +245,9 @@ static int sys_prof_reset(void) {
   return 0;
 }
 
-static int sys_prof_dump(int verbose_trace) { return prof_dump(verbose_trace); }
+static int sys_prof_dump(int verbose_trace) {
+  return prof_dump(verbose_trace);
+}
 
 static int sys_yield(void) {
   task_yield();

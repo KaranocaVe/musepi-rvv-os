@@ -301,10 +301,18 @@ void matvec_rvv_kernel_range(int worker_id, int begin, int end, void *arg) {
   (void)arg;
 }
 
-reg_t rvv_probe_expected_lane1(int fill_value) { return (reg_t)fill_value; }
-reg_t rvv_probe_expected_lane2(int fill_value) { return (reg_t)fill_value; }
-reg_t rvv_probe_expected_lane3(int fill_value) { return (reg_t)fill_value; }
-void rvv_probe_seed_registers(int fill_value) { (void)fill_value; }
+reg_t rvv_probe_expected_lane1(int fill_value) {
+  return (reg_t)fill_value;
+}
+reg_t rvv_probe_expected_lane2(int fill_value) {
+  return (reg_t)fill_value;
+}
+reg_t rvv_probe_expected_lane3(int fill_value) {
+  return (reg_t)fill_value;
+}
+void rvv_probe_seed_registers(int fill_value) {
+  (void)fill_value;
+}
 int rvv_probe_validate_registers(int fill_value) {
   (void)fill_value;
   return -1;

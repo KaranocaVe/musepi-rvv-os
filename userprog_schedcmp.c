@@ -8,8 +8,8 @@ static int userprog_spawn_worker_or_panic(task_entry_t entry, uint32_t priority,
   int pid;
 
   entry_offset = (long)((ptr_t)entry - (ptr_t)_start);
-  pid = spawn_self_image_offset(entry_offset, "worker", priority, flags, 0,
-                                NULL);
+  pid =
+      spawn_self_image_offset(entry_offset, "worker", priority, flags, 0, NULL);
   if (pid < 0) {
     puts("schedcmp failed");
     proc_exit(-1);

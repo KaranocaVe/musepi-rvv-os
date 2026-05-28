@@ -173,7 +173,9 @@ static inline reg_t align_down_reg(reg_t value, uint32_t alignment) {
   return value & ~((reg_t)alignment - 1U);
 }
 
-static inline reg_t sched_initial_status(reg_t base) { return base; }
+static inline reg_t sched_initial_status(reg_t base) {
+  return base;
+}
 
 void sched_note_user_code_loaded(void) {
   asm volatile("fence.i" ::: "memory");
@@ -968,9 +970,13 @@ static int sched_should_emit_smoke_locked(void) {
 // 6. public scheduler API
 // ---------------------------------------------------------------------------
 
-void sched_lock(void) { spin_lock(&g_sched_lock); }
+void sched_lock(void) {
+  spin_lock(&g_sched_lock);
+}
 
-void sched_unlock(void) { spin_unlock(&g_sched_lock); }
+void sched_unlock(void) {
+  spin_unlock(&g_sched_lock);
+}
 
 // 初始化调度器全局状态，并初始化当前 hart 的本地调度状态。
 void sched_init(void) {
@@ -1036,7 +1042,9 @@ void sched_start(void) {
 }
 
 // 返回当前是否可以在陷入处理里执行调度。
-int sched_can_preempt(void) { return g_preemption_enabled && g_task_count > 0; }
+int sched_can_preempt(void) {
+  return g_preemption_enabled && g_task_count > 0;
+}
 
 int sched_set_policy(enum sched_policy policy) {
   int ok = 0;
@@ -1309,7 +1317,9 @@ int task_current_is_foreground(void) {
 }
 
 #ifdef CONFIG_RVV
-int sched_rvv_context_enabled(void) { return g_rvv_vlenb != 0U; }
+int sched_rvv_context_enabled(void) {
+  return g_rvv_vlenb != 0U;
+}
 
 void sched_note_vector_save(struct context *context) {
   int task_id;
@@ -1441,7 +1451,9 @@ void schedule(void) {
 }
 
 // 通过 supervisor software interrupt 主动让出 CPU。
-void task_yield(void) { w_sip(r_sip() | SIP_SSIP); }
+void task_yield(void) {
+  w_sip(r_sip() | SIP_SSIP);
+}
 
 // 简单忙等延迟，仅用于实验任务输出节流。
 void task_delay(volatile int count) {

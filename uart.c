@@ -82,7 +82,9 @@ static int uart_hw_try_getc(void) {
 }
 
 // 判断控制台锁是否已经初始化完成。
-static inline int console_is_ready(void) { return g_console_ready != 0U; }
+static inline int console_is_ready(void) {
+  return g_console_ready != 0U;
+}
 
 // 判断当前 hart 是否正持有可重入控制台锁。
 static inline int console_owned_by_current_hart(void) {

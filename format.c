@@ -98,14 +98,13 @@ static size_t format_unsigned_value(char *digits, uint64_t value,
 }
 
 static size_t emit_unsigned(char *out, size_t capacity, size_t pos,
-                            uint64_t value, unsigned int base,
-                            int with_prefix, int fixed_width, int width,
-                            int left_align, int zero_pad) {
+                            uint64_t value, unsigned int base, int with_prefix,
+                            int fixed_width, int width, int left_align,
+                            int zero_pad) {
   char digits[32];
   char prefix[2];
   size_t prefix_len = 0U;
-  size_t body_len =
-      format_unsigned_value(digits, value, base, fixed_width);
+  size_t body_len = format_unsigned_value(digits, value, base, fixed_width);
 
   if (with_prefix) {
     prefix[0] = '0';
@@ -117,8 +116,9 @@ static size_t emit_unsigned(char *out, size_t capacity, size_t pos,
                      width, left_align, zero_pad);
 }
 
-static size_t emit_signed(char *out, size_t capacity, size_t pos, long long value,
-                          int width, int left_align, int zero_pad) {
+static size_t emit_signed(char *out, size_t capacity, size_t pos,
+                          long long value, int width, int left_align,
+                          int zero_pad) {
   char digits[32];
   char sign_prefix[1];
   size_t prefix_len = 0U;
@@ -213,27 +213,26 @@ int vsnprintf(char *out, size_t capacity, const char *fmt, va_list args) {
       break;
     case 'x':
       pos = emit_unsigned(out, capacity, pos,
-                          length >= 2   ? va_arg(args, unsigned long long)
-                          : length == 1 ? va_arg(args, unsigned long)
-                                        : (unsigned long long)va_arg(args,
-                                                                      unsigned int),
+                          length >= 2 ? va_arg(args, unsigned long long)
+                          : length == 1
+                              ? va_arg(args, unsigned long)
+                              : (unsigned long long)va_arg(args, unsigned int),
                           16U, 0, 0, width, left_align, zero_pad);
       break;
     case 'u':
       pos = emit_unsigned(out, capacity, pos,
-                          length >= 2   ? va_arg(args, unsigned long long)
-                          : length == 1 ? va_arg(args, unsigned long)
-                                        : (unsigned long long)va_arg(args,
-                                                                      unsigned int),
+                          length >= 2 ? va_arg(args, unsigned long long)
+                          : length == 1
+                              ? va_arg(args, unsigned long)
+                              : (unsigned long long)va_arg(args, unsigned int),
                           10U, 0, 0, width, left_align, zero_pad);
       break;
     case 'd':
-      pos =
-          emit_signed(out, capacity, pos,
-                      length >= 2   ? va_arg(args, long long)
-                      : length == 1 ? va_arg(args, long)
-                                    : (long long)va_arg(args, int),
-                      width, left_align, zero_pad);
+      pos = emit_signed(out, capacity, pos,
+                        length >= 2   ? va_arg(args, long long)
+                        : length == 1 ? va_arg(args, long)
+                                      : (long long)va_arg(args, int),
+                        width, left_align, zero_pad);
       break;
     case 's':
       pos = emit_string(out, capacity, pos, va_arg(args, const char *), width,

@@ -49,7 +49,9 @@ static uint32_t proc_min_u32(uint32_t lhs, uint32_t rhs) {
   return lhs < rhs ? lhs : rhs;
 }
 
-static int proc_open_mode(int flags) { return flags & 0x3; }
+static int proc_open_mode(int flags) {
+  return flags & 0x3;
+}
 
 static int proc_fd_can_read(int flags) {
   int mode = proc_open_mode(flags);
@@ -820,9 +822,8 @@ int proc_spawn_shared_current_image_offset(long entry_offset, const char *name,
   }
 
   asm volatile("fence.i" ::: "memory");
-  task_index =
-      task_create_slot_from_pc_suspended((reg_t)shared_entry_pc, priority,
-                                         flags);
+  task_index = task_create_slot_from_pc_suspended((reg_t)shared_entry_pc,
+                                                  priority, flags);
   if (task_index < 0) {
     proc_release_image_ref(image_ref);
     return -1;
@@ -941,7 +942,9 @@ int proc_current_ppid(void) {
   return ppid;
 }
 
-int proc_current_task_index(void) { return sched_current_task_index(); }
+int proc_current_task_index(void) {
+  return sched_current_task_index();
+}
 
 int proc_current_is_foreground(void) {
   int is_foreground = 0;

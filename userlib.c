@@ -35,7 +35,9 @@ static int user_isspace(char ch) {
 }
 
 // 判断字符是否为十进制数字。
-static int user_isdigit(char ch) { return ch >= '0' && ch <= '9'; }
+static int user_isdigit(char ch) {
+  return ch >= '0' && ch <= '9';
+}
 
 // 把一个字符退回 scanf 输入流。
 static void scan_unread_char(char ch) {
@@ -288,7 +290,9 @@ int read_line(const char *prompt, char *buf, unsigned int cap) {
 }
 
 // 用户态读取 cycle 的轻量封装，便于后续 benchmark 代码统一调用。
-uint64_t user_cycle_now(void) { return getcycle(); }
+uint64_t user_cycle_now(void) {
+  return getcycle();
+}
 
 // 最小 scanf 实现：支持 %s/%d/%c、字段宽度、%% 和普通字符匹配。
 // 不支持 scanset、长度修饰符、浮点和完整 EOF 语义。
