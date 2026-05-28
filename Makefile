@@ -63,6 +63,7 @@ endif
 COMMON_CFLAGS += -ffreestanding -fno-builtin -fno-stack-protector
 COMMON_CFLAGS += -fno-pic -fno-omit-frame-pointer -g -Wall -Wextra
 COMMON_CFLAGS += -mcmodel=medany -mno-relax
+COMMON_CFLAGS += -fno-jump-tables
 COMMON_CFLAGS += -MMD -MP
 
 ARCH_MARCH := $(ARCH_MARCH_BASE)
@@ -106,7 +107,8 @@ ifeq ($(TOOLCHAIN),llvm)
 LLVM_PREFIX ?= /opt/homebrew/opt/llvm/bin/
 CLANG ?= $(LLVM_PREFIX)clang
 CC = $(CLANG) --target=riscv$(ARCH_XLEN)-unknown-elf
-LD = $(CC) -fuse-ld=lld
+LLD ?= /opt/homebrew/bin/ld.lld
+LD = $(CC) -B$(dir $(LLD)) -fuse-ld=lld
 OBJCOPY ?= $(LLVM_PREFIX)llvm-objcopy
 OBJDUMP ?= $(LLVM_PREFIX)llvm-objdump
 else ifeq ($(TOOLCHAIN),gnu)
@@ -196,7 +198,6 @@ K1_SD_IMAGE_OUT ?= $(OUTPUT_PATH)/task-sd-image
 K1_SD_IMAGE_SIZE_MB ?= 512
 K1_TASK_DTB ?= ../.tmp/k1-x_MUSE-Pi-Pro.dtb
 K1_TASK_ENV_TEMPLATE ?= ./boot/env_k1-x-task-sd.txt
-LLD ?= /opt/homebrew/bin/ld.lld
 OPENSSL_PREFIX ?= /opt/homebrew/opt/openssl@3
 LLVM_AR ?= $(LLVM_PREFIX)llvm-ar
 LLVM_NM ?= $(LLVM_PREFIX)llvm-nm
@@ -221,6 +222,7 @@ K1_BUILD_DOCKER_IMAGE ?= musepi-task-k1-build:latest
 K1_BUILD_DOCKERFILE ?= ./build/docker/Dockerfile.k1-cross
 K1_BUILD_DOCKER_WORKDIR ?= $(abspath .)
 UBOOT_K1_DOCKER_SCRIPT ?= ./build/docker/uboot-k1/build-uboot-k1.sh
+DOCKER ?= /usr/local/bin/docker
 
 ifeq ($(PLATFORM),k1)
 # K1 的主交付物是可写卡的 SD 镜像；无显式目标时默认直接打包镜像。
@@ -413,13 +415,13 @@ opensbi-k1:
 		echo "error: opensbi-k1 requires PLATFORM=k1"; \
 		exit 1; \
 	fi
-	@if ! command -v docker >/dev/null 2>&1; then \
-		echo "error: docker is required for opensbi-k1"; \
+	@if [ ! -x "$(DOCKER)" ]; then \
+		echo "error: docker is required for opensbi-k1 (DOCKER=$(DOCKER))"; \
 		exit 1; \
 	fi
 	@${MKDIR} "$(OPENSBI_K1_OUT)"
-	@docker build -t "$(K1_BUILD_DOCKER_IMAGE)" -f "$(K1_BUILD_DOCKERFILE)" .
-	@docker run --rm \
+	@"$(DOCKER)" build -t "$(K1_BUILD_DOCKER_IMAGE)" -f "$(K1_BUILD_DOCKERFILE)" .
+	@"$(DOCKER)" run --rm \
 		-v "$(abspath .)":$(K1_BUILD_DOCKER_WORKDIR) \
 		-w $(K1_BUILD_DOCKER_WORKDIR) \
 		-e OPENSBI_K1_SRC="$(abspath $(OPENSBI_K1_SRC))" \
@@ -435,8 +437,8 @@ uboot-k1:
 		echo "error: uboot-k1 requires PLATFORM=k1"; \
 		exit 1; \
 	fi
-	@if ! command -v docker >/dev/null 2>&1; then \
-		echo "error: docker is required for uboot-k1"; \
+	@if [ ! -x "$(DOCKER)" ]; then \
+		echo "error: docker is required for uboot-k1 (DOCKER=$(DOCKER))"; \
 		exit 1; \
 	fi
 	@for attempt in 1 2 3; do \
@@ -451,8 +453,8 @@ uboot-k1:
 	done
 	@${MKDIR} "$(UBOOT_K1_OUT)"
 	@cp "$(abspath $(K1_TASK_ENV_TEMPLATE))" "$(UBOOT_K1_ENV_FILE)"
-	@docker build -t "$(K1_BUILD_DOCKER_IMAGE)" -f "$(K1_BUILD_DOCKERFILE)" .
-	@docker run --rm \
+	@"$(DOCKER)" build -t "$(K1_BUILD_DOCKER_IMAGE)" -f "$(K1_BUILD_DOCKERFILE)" .
+	@"$(DOCKER)" run --rm \
 		-v "$(abspath .)":$(K1_BUILD_DOCKER_WORKDIR) \
 		-w $(K1_BUILD_DOCKER_WORKDIR) \
 		-e UBOOT_K1_SRC="$(abspath $(UBOOT_K1_SRC))" \
