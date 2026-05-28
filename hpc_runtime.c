@@ -3,11 +3,15 @@
 
 #define HPC_MAX_WORKERS 8
 #define HPC_WORKER_POLL_DELAY 8
+#define HPC_POLL_YIELD_PERIOD 256U
+#define HPC_SHORT_SPIN_ROUNDS 64U
 
 struct hpc_worker_slot {
   volatile uint32_t generation;
   volatile uint32_t done_generation;
   volatile uint32_t ready;
+  volatile int range_begin;
+  volatile int range_end;
 };
 
 struct hpc_runtime_state {
@@ -20,9 +24,6 @@ struct hpc_runtime_state {
   volatile uint32_t shutdown;
   volatile uint32_t started_workers;
   volatile uint32_t running_workers;
-  volatile int dispatch_next;
-  volatile int dispatch_end;
-  volatile int dispatch_grain;
   volatile hpc_parallel_kernel_t kernel;
   volatile void *arg;
   struct hpc_worker_slot slots[HPC_MAX_WORKERS];
@@ -42,6 +43,28 @@ static void hpc_cpu_relax(int count) {
   while (count-- > 0) {
     asm volatile("nop");
   }
+}
+
+static int hpc_wait_for_change(volatile uint32_t *addr, uint32_t expected) {
+  uint32_t spins = 0U;
+
+  if (addr == NULL) {
+    return -1;
+  }
+
+  while (*addr == expected) {
+    if (spins < HPC_SHORT_SPIN_ROUNDS) {
+      hpc_cpu_relax(HPC_WORKER_POLL_DELAY);
+      spins++;
+      continue;
+    }
+    if (wait_u32(addr, expected) != 0) {
+      return -1;
+    }
+    spins = 0U;
+  }
+
+  return 0;
 }
 
 static void hpc_store_fence(void) {
@@ -72,6 +95,13 @@ void hpc_runtime_reset(void) {
 
 void hpc_runtime_request_shutdown(void) {
   g_hpc_runtime.shutdown = 1U;
+  for (int worker = 0; worker < HPC_MAX_WORKERS; worker++) {
+    uint32_t generation = g_hpc_runtime.slots[worker].generation + 1U;
+
+    g_hpc_runtime.slots[worker].done_generation = generation;
+    g_hpc_runtime.slots[worker].generation = generation;
+    (void)wake_u32(&g_hpc_runtime.slots[worker].generation, 1);
+  }
   hpc_store_fence();
 }
 
@@ -103,7 +133,11 @@ int hpc_runtime_wait_until_ready(void) {
   }
 
   while (g_hpc_runtime.ready_workers < want && g_hpc_runtime.shutdown == 0U) {
-    hpc_cpu_relax(HPC_WORKER_POLL_DELAY);
+    uint32_t ready = g_hpc_runtime.ready_workers;
+
+    if (hpc_wait_for_change(&g_hpc_runtime.ready_workers, ready) != 0) {
+      return -1;
+    }
   }
 
   return g_hpc_runtime.ready_workers >= want ? 0 : -1;
@@ -112,7 +146,11 @@ int hpc_runtime_wait_until_ready(void) {
 int hpc_runtime_wait_until_stopped(void) {
   while (g_hpc_runtime.started_workers != 0U &&
          g_hpc_runtime.running_workers != 0U) {
-    hpc_cpu_relax(HPC_WORKER_POLL_DELAY);
+    uint32_t running = g_hpc_runtime.running_workers;
+
+    if (hpc_wait_for_change(&g_hpc_runtime.running_workers, running) != 0) {
+      return -1;
+    }
   }
   return 0;
 }
@@ -120,6 +158,8 @@ int hpc_runtime_wait_until_stopped(void) {
 static void hpc_run_chunk_inline(int worker_id) {
   hpc_parallel_kernel_t kernel;
   void *arg;
+  int begin;
+  int end;
   uint32_t generation;
 
   if (worker_id < 0 || worker_id >= HPC_MAX_WORKERS) {
@@ -131,27 +171,23 @@ static void hpc_run_chunk_inline(int worker_id) {
   kernel = (hpc_parallel_kernel_t)g_hpc_runtime.kernel;
   arg = (void *)g_hpc_runtime.arg;
 
-  while (kernel != NULL) {
-    int begin = __sync_fetch_and_add(&g_hpc_runtime.dispatch_next,
-                                     g_hpc_runtime.dispatch_grain);
-    int end;
-
-    if (begin >= g_hpc_runtime.dispatch_end) {
-      break;
-    }
-
-    end = hpc_min_int(begin + g_hpc_runtime.dispatch_grain,
-                      g_hpc_runtime.dispatch_end);
+  begin = g_hpc_runtime.slots[worker_id].range_begin;
+  end = g_hpc_runtime.slots[worker_id].range_end;
+  if (kernel != NULL && begin < end) {
     kernel(worker_id, begin, end, arg);
   }
   hpc_store_fence();
   g_hpc_runtime.slots[worker_id].done_generation = generation;
   __sync_fetch_and_add(&g_hpc_runtime.completed_workers, 1U);
+  (void)wake_u32(&g_hpc_runtime.completed_workers, 1);
 }
 
 int hpc_parallel_for(int begin, int end, int grain,
                      hpc_parallel_kernel_t kernel, void *arg) {
+  int active_worker_ids[HPC_MAX_WORKERS];
+  int chunk_count;
   int worker_count;
+  int target_workers;
   int dispatch_workers = 0;
   uint32_t generation;
 
@@ -169,29 +205,54 @@ int hpc_parallel_for(int begin, int end, int grain,
     worker_count = hpc_clamp_workers();
     g_hpc_runtime.worker_limit = (uint32_t)worker_count;
   }
+  chunk_count = (end - begin + grain - 1) / grain;
+  target_workers = hpc_min_int(worker_count, chunk_count);
+  if (target_workers < 1) {
+    target_workers = 1;
+  }
 
   generation = g_hpc_runtime.active_generation + 1U;
   g_hpc_runtime.active_generation = generation;
   g_hpc_runtime.completed_workers = 0U;
   g_hpc_runtime.active_workers = 0U;
-  g_hpc_runtime.dispatch_next = begin;
-  g_hpc_runtime.dispatch_end = end;
-  g_hpc_runtime.dispatch_grain = grain;
   g_hpc_runtime.kernel = kernel;
   g_hpc_runtime.arg = arg;
   hpc_store_fence();
-  for (int worker = 0; worker < worker_count; worker++) {
+  for (int worker = 0; worker < worker_count && dispatch_workers < target_workers;
+       worker++) {
     if (g_hpc_runtime.slots[worker].ready != 0U) {
-      g_hpc_runtime.slots[worker].done_generation = 0U;
-      g_hpc_runtime.slots[worker].generation = generation;
+      active_worker_ids[dispatch_workers] = worker;
       dispatch_workers++;
     }
   }
   g_hpc_runtime.active_workers = (uint32_t)dispatch_workers;
   hpc_store_fence();
 
+  for (int rank = 0; rank < dispatch_workers; rank++) {
+    int worker = active_worker_ids[rank];
+    int chunk_begin = (chunk_count * rank) / dispatch_workers;
+    int chunk_end = (chunk_count * (rank + 1)) / dispatch_workers;
+    int worker_begin = begin + chunk_begin * grain;
+    int worker_end = begin + chunk_end * grain;
+
+    if (worker_begin > end) {
+      worker_begin = end;
+    }
+    if (worker_end > end) {
+      worker_end = end;
+    }
+    g_hpc_runtime.slots[worker].range_begin = worker_begin;
+    g_hpc_runtime.slots[worker].range_end = worker_end;
+    g_hpc_runtime.slots[worker].done_generation = 0U;
+    hpc_store_fence();
+    g_hpc_runtime.slots[worker].generation = generation;
+    (void)wake_u32(&g_hpc_runtime.slots[worker].generation, 1);
+  }
+
   if (dispatch_workers == 0) {
     g_hpc_runtime.active_workers = 1U;
+    g_hpc_runtime.slots[0].range_begin = begin;
+    g_hpc_runtime.slots[0].range_end = end;
     g_hpc_runtime.slots[0].done_generation = 0U;
     g_hpc_runtime.slots[0].generation = generation;
     hpc_store_fence();
@@ -199,7 +260,14 @@ int hpc_parallel_for(int begin, int end, int grain,
   }
 
   while (g_hpc_runtime.completed_workers < g_hpc_runtime.active_workers) {
-    hpc_cpu_relax(HPC_WORKER_POLL_DELAY);
+    uint32_t completed = g_hpc_runtime.completed_workers;
+
+    if (completed >= g_hpc_runtime.active_workers) {
+      break;
+    }
+    if (hpc_wait_for_change(&g_hpc_runtime.completed_workers, completed) != 0) {
+      return -1;
+    }
   }
 
   hpc_store_fence();
@@ -211,7 +279,14 @@ int hpc_parallel_for(int begin, int end, int grain,
 
 int hpc_barrier(void) {
   while (g_hpc_runtime.completed_workers < g_hpc_runtime.active_workers) {
-    hpc_cpu_relax(HPC_WORKER_POLL_DELAY);
+    uint32_t completed = g_hpc_runtime.completed_workers;
+
+    if (completed >= g_hpc_runtime.active_workers) {
+      break;
+    }
+    if (hpc_wait_for_change(&g_hpc_runtime.completed_workers, completed) != 0) {
+      return -1;
+    }
   }
 
   return 0;
@@ -250,6 +325,7 @@ void hpc_worker_loop(int worker_id) {
   __sync_fetch_and_add(&g_hpc_runtime.running_workers, 1U);
   g_hpc_runtime.slots[worker_id].ready = 1U;
   __sync_fetch_and_add(&g_hpc_runtime.ready_workers, 1U);
+  (void)wake_u32(&g_hpc_runtime.ready_workers, 1);
   while (g_hpc_runtime.shutdown == 0U) {
     uint32_t generation = g_hpc_runtime.slots[worker_id].generation;
 
@@ -262,10 +338,14 @@ void hpc_worker_loop(int worker_id) {
       continue;
     }
 
-    hpc_cpu_relax(HPC_WORKER_POLL_DELAY);
+    if (hpc_wait_for_change(&g_hpc_runtime.slots[worker_id].generation,
+                            generation) != 0) {
+      break;
+    }
   }
 
   g_hpc_runtime.slots[worker_id].ready = 0U;
   __sync_fetch_and_sub(&g_hpc_runtime.running_workers, 1U);
+  (void)wake_u32(&g_hpc_runtime.running_workers, 1);
   proc_exit(0);
 }
