@@ -2,14 +2,13 @@
 #include "user_api.h"
 
 static void userprog_spawn_worker_or_panic(task_entry_t entry,
-                                           uint32_t priority,
-                                           uint32_t flags) {
+                                           uint32_t priority, uint32_t flags) {
   extern void user_program_main(void);
   reg_t entry_offset;
 
   entry_offset = (reg_t)entry - (reg_t)user_program_main;
-  if (spawn_self_image_offset(entry_offset, "worker", priority, flags, 0, NULL) <
-      0) {
+  if (spawn_self_image_offset(entry_offset, "worker", priority, flags, 0,
+                              NULL) < 0) {
     puts("hpc failed");
     proc_exit(-1);
   }

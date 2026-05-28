@@ -23,11 +23,15 @@ def read_at(path: Path, offset: int, size: int) -> bytes:
         f.seek(offset)
         data = f.read(size)
     if len(data) != size:
-        raise ValueError(f"short read from {path} at offset {offset}: {len(data)} != {size}")
+        raise ValueError(
+            f"short read from {path} at offset {offset}: {len(data)} != {size}"
+        )
     return data
 
 
-def verify_segment_bytes(image_path: Path, source_path: Path, offset: int, label: str) -> None:
+def verify_segment_bytes(
+    image_path: Path, source_path: Path, offset: int, label: str
+) -> None:
     chunk_size = 4 * 1024 * 1024
     remaining = source_path.stat().st_size
     with image_path.open("rb") as image_file, source_path.open("rb") as source_file:
@@ -37,14 +41,18 @@ def verify_segment_bytes(image_path: Path, source_path: Path, offset: int, label
             image_chunk = image_file.read(size)
             source_chunk = source_file.read(size)
             if image_chunk != source_chunk:
-                raise ValueError(f"{label} bytes do not match the assembled image at offset {offset}")
+                raise ValueError(
+                    f"{label} bytes do not match the assembled image at offset {offset}"
+                )
             remaining -= size
 
 
 def verify_ext4_magic(image_path: Path, offset: int, label: str) -> None:
     magic = read_at(image_path, offset + EXT4_MAGIC_OFFSET, len(EXT4_MAGIC))
     if magic != EXT4_MAGIC:
-        raise ValueError(f"{label} ext4 magic mismatch: expected {EXT4_MAGIC!r}, got {magic!r}")
+        raise ValueError(
+            f"{label} ext4 magic mismatch: expected {EXT4_MAGIC!r}, got {magic!r}"
+        )
 
 
 def verify_gpt(image_path: Path, layout: ImageLayout, gpt: GPTArtifacts) -> None:
@@ -87,7 +95,9 @@ def verify_gpt(image_path: Path, layout: ImageLayout, gpt: GPTArtifacts) -> None
         raise ValueError("backup GPT disk GUID mismatch")
 
     primary_entries = read_at(
-        image_path, layout.partition_entry_lba * SECTOR_SIZE, layout.partition_array_size
+        image_path,
+        layout.partition_entry_lba * SECTOR_SIZE,
+        layout.partition_array_size,
     )
     backup_entries = read_at(
         image_path, gpt.backup_entry_lba * SECTOR_SIZE, layout.partition_array_size
@@ -105,7 +115,9 @@ def verify_gpt(image_path: Path, layout: ImageLayout, gpt: GPTArtifacts) -> None
         for partition in layout.gpt_partitions
     }
     for index, partition in enumerate(layout.gpt_partitions):
-        entry = extract_partition_entry(primary_entries, index, layout.partition_entry_size)
+        entry = extract_partition_entry(
+            primary_entries, index, layout.partition_entry_size
+        )
         name = partition.name
         if entry.type_guid != LINUX_FS_GUID:
             raise ValueError(f"{name} GPT type GUID mismatch")
@@ -134,13 +146,21 @@ def verify_output(
 
     verify_segment_bytes(image_path, config.bootinfo, 0, "bootinfo prefix")
     verify_segment_bytes(image_path, config.fsbl, layout.fsbl.offset, "FSBL")
-    verify_segment_bytes(image_path, artifacts.task_env_bin, layout.env.offset, "U-Boot env")
+    verify_segment_bytes(
+        image_path, artifacts.task_env_bin, layout.env.offset, "U-Boot env"
+    )
     verify_segment_bytes(image_path, config.opensbi, layout.opensbi.offset, "OpenSBI")
     verify_segment_bytes(image_path, config.uboot, layout.uboot.offset, "U-Boot")
-    verify_segment_bytes(image_path, artifacts.bootfs_image, layout.bootfs.offset, "bootfs")
-    verify_segment_bytes(image_path, artifacts.rootfs_image, layout.rootfs.offset, "rootfs")
+    verify_segment_bytes(
+        image_path, artifacts.bootfs_image, layout.bootfs.offset, "bootfs"
+    )
+    verify_segment_bytes(
+        image_path, artifacts.rootfs_image, layout.rootfs.offset, "rootfs"
+    )
 
-    env_blob = read_at(image_path, layout.env.offset, artifacts.task_env_bin.stat().st_size)
+    env_blob = read_at(
+        image_path, layout.env.offset, artifacts.task_env_bin.stat().st_size
+    )
     if env_blob != artifacts.task_env_bin.read_bytes():
         raise ValueError("serialized U-Boot env does not match the assembled image")
     parse_uboot_env_blob(env_blob, source=f"{image_path}:{layout.env.offset}")

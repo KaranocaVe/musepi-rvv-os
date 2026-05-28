@@ -1,7 +1,8 @@
 #include "task_runtime.h"
 #include "user_api.h"
 
-static int shell_arg_is(char **argv, int argc, int index, const char *expected) {
+static int shell_arg_is(char **argv, int argc, int index,
+                        const char *expected) {
   return index < argc && util_str_eq(argv[index], expected);
 }
 
@@ -122,9 +123,9 @@ static void shell_cmd_ps(void) {
   }
   puts("pid  ppid state   prio flags exit name");
   for (int i = 0; i < count; i++) {
-    printf("%-4d %-4d %-7s %-4d 0x%02x %-4d %s\n", infos[i].pid,
-           infos[i].ppid, shell_state_name(infos[i].state), infos[i].priority,
-           infos[i].flags, infos[i].exit_status, infos[i].name);
+    printf("%-4d %-4d %-7s %-4d 0x%02x %-4d %s\n", infos[i].pid, infos[i].ppid,
+           shell_state_name(infos[i].state), infos[i].priority, infos[i].flags,
+           infos[i].exit_status, infos[i].name);
   }
 }
 
@@ -223,7 +224,8 @@ static void shell_cmd_run_program(const char *prog, int argc, char *argv[]) {
 static void shell_show_banner(void) {
   puts("MusePi shell ready");
   puts("type 'help' for commands");
-  puts("editing: Backspace, Ctrl-U clear line, Ctrl-W erase word, Ctrl-L clear");
+  puts(
+      "editing: Backspace, Ctrl-U clear line, Ctrl-W erase word, Ctrl-L clear");
 }
 
 static void task_shell(void) {

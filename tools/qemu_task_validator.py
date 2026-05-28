@@ -70,23 +70,31 @@ def parse_kv_fields(line: str, prefix: str) -> dict[str, str]:
 
 
 def find_last_prefixed_line(text: str, prefix: str) -> str:
-    matched = [line.strip() for line in text.splitlines() if line.strip().startswith(prefix)]
+    matched = [
+        line.strip() for line in text.splitlines() if line.strip().startswith(prefix)
+    ]
     if not matched:
         raise ValidationError(f"missing required line with prefix {prefix!r}")
     return matched[-1]
 
 
 def find_all_prefixed_lines(text: str, prefix: str) -> list[str]:
-    matched = [line.strip() for line in text.splitlines() if line.strip().startswith(prefix)]
+    matched = [
+        line.strip() for line in text.splitlines() if line.strip().startswith(prefix)
+    ]
     if not matched:
         raise ValidationError(f"missing required line with prefix {prefix!r}")
     return matched
 
 
-def require_fields(fields: Mapping[str, str], required: tuple[str, ...], label: str) -> None:
+def require_fields(
+    fields: Mapping[str, str], required: tuple[str, ...], label: str
+) -> None:
     missing = [key for key in required if key not in fields]
     if missing:
-        raise ValidationError(f"missing required {label} field(s): {', '.join(missing)}")
+        raise ValidationError(
+            f"missing required {label} field(s): {', '.join(missing)}"
+        )
 
 
 def require_non_negative_int_fields(
@@ -96,7 +104,9 @@ def require_non_negative_int_fields(
         try:
             value = int(fields[key])
         except ValueError as exc:
-            raise ValidationError(f"non-integer {label} field {key}={fields[key]!r}") from exc
+            raise ValidationError(
+                f"non-integer {label} field {key}={fields[key]!r}"
+            ) from exc
         if value < 0:
             raise ValidationError(f"negative {label} field {key}={value}")
 
@@ -158,7 +168,13 @@ def validate_log_text(text: str) -> ValidationSummary:
     )
     require_non_negative_int_fields(
         stats,
-        ("cycles", "context_switches", "vector_saves", "vector_restores", "scheduler_cycles"),
+        (
+            "cycles",
+            "context_switches",
+            "vector_saves",
+            "vector_restores",
+            "scheduler_cycles",
+        ),
         "stats",
     )
 
@@ -202,7 +218,9 @@ def parse_sched_compare_phases(text: str) -> tuple[dict[str, str], dict[str, str
         phases[fields["policy"]] = fields
 
     if "baseline" not in phases or "vector-aware" not in phases:
-        raise ValidationError("sched-compare phases must include baseline and vector-aware")
+        raise ValidationError(
+            "sched-compare phases must include baseline and vector-aware"
+        )
 
     return phases["baseline"], phases["vector-aware"]
 
@@ -242,7 +260,9 @@ def validate_sched_compare_summary(
         "sched-compare-summary",
     )
     if summary_fields["result"] != "ok":
-        raise ValidationError(f"sched-compare summary result={summary_fields['result']!r}")
+        raise ValidationError(
+            f"sched-compare summary result={summary_fields['result']!r}"
+        )
 
     checks = (
         ("baseline_mixed", baseline["vector_mixed_switches"]),
@@ -263,9 +283,13 @@ def validate_sched_compare_summary(
 
     for label, fields in (("baseline", baseline), ("vector-aware", vector_aware)):
         if fields["result"] != "ok":
-            raise ValidationError(f"sched-compare phase {label} result={fields['result']!r}")
+            raise ValidationError(
+                f"sched-compare phase {label} result={fields['result']!r}"
+            )
         if fields["failures"] != "0":
-            raise ValidationError(f"sched-compare phase {label} failures={fields['failures']!r}")
+            raise ValidationError(
+                f"sched-compare phase {label} failures={fields['failures']!r}"
+            )
 
 
 def validate_sched_compare_log_text(text: str) -> ValidationSummary:
@@ -322,7 +346,9 @@ def validate_shell_log_text(text: str) -> ValidationSummary:
     )
     for snippet in required_snippets:
         if snippet not in text:
-            raise ValidationError(f"missing required shell transcript snippet: {snippet!r}")
+            raise ValidationError(
+                f"missing required shell transcript snippet: {snippet!r}"
+            )
 
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
 
@@ -336,7 +362,11 @@ def validate_shell_log_text(text: str) -> ValidationSummary:
         or "hello" not in normalized
     ):
         raise ValidationError("missing memfs write/read transcript")
-    if "ls /bin" not in normalized or "echo" not in normalized or "bench" not in normalized:
+    if (
+        "ls /bin" not in normalized
+        or "echo" not in normalized
+        or "bench" not in normalized
+    ):
         raise ValidationError("missing executable program-file transcript")
     if "run writefile /demo abc" not in normalized or "run cat /demo" not in normalized:
         raise ValidationError("missing spawned fd-api memfs transcript")
@@ -359,7 +389,9 @@ def validate_shell_log_text(text: str) -> ValidationSummary:
     )
 
 
-def run_command(command: list[str], cwd: Path, timeout: int | None = None) -> subprocess.CompletedProcess[str]:
+def run_command(
+    command: list[str], cwd: Path, timeout: int | None = None
+) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(
             command,
@@ -372,7 +404,9 @@ def run_command(command: list[str], cwd: Path, timeout: int | None = None) -> su
         )
     except subprocess.TimeoutExpired as exc:
         output = exc.stdout or ""
-        raise ValidationError(f"command timed out after {timeout}s: {' '.join(command)}\n{output}") from exc
+        raise ValidationError(
+            f"command timed out after {timeout}s: {' '.join(command)}\n{output}"
+        ) from exc
 
 
 def build_kernel(mode: str) -> str:
@@ -385,10 +419,14 @@ def build_kernel(mode: str) -> str:
     if mode == "shell":
         profile["TASK_USER_MODE"] = "shell"
 
-    command = ["make", "-C", "task"] + [f"{key}={value}" for key, value in profile.items()]
+    command = ["make", "-C", "task"] + [
+        f"{key}={value}" for key, value in profile.items()
+    ]
     result = run_command(command, cwd=ROOT)
     if result.returncode != 0:
-        raise ValidationError(f"build failed with exit code {result.returncode}\n{result.stdout}")
+        raise ValidationError(
+            f"build failed with exit code {result.returncode}\n{result.stdout}"
+        )
     return result.stdout
 
 
@@ -482,7 +520,10 @@ def run_qemu(timeout_seconds: int, mode: str) -> str:
                 transcript = "".join(lines) + read_buffer
                 if mode == "shell" and saw_ready and process.stdin is not None:
                     prompt_count = transcript.count(SHELL_PROMPT)
-                    while shell_command_index < len(shell_commands) and prompt_count > shell_prompt_count:
+                    while (
+                        shell_command_index < len(shell_commands)
+                        and prompt_count > shell_prompt_count
+                    ):
                         process.stdin.write(shell_commands[shell_command_index])
                         process.stdin.flush()
                         shell_command_index += 1
@@ -498,8 +539,9 @@ def run_qemu(timeout_seconds: int, mode: str) -> str:
                     saw_ready = saw_ready or stripped.startswith(READY_PREFIX)
                     saw_policy = saw_policy or stripped.startswith(POLICY_PREFIX)
                     saw_stats = saw_stats or stripped.startswith(STATS_PREFIX)
-                    saw_sched_compare_summary = saw_sched_compare_summary or stripped.startswith(
-                        SCHED_COMPARE_SUMMARY_PREFIX
+                    saw_sched_compare_summary = (
+                        saw_sched_compare_summary
+                        or stripped.startswith(SCHED_COMPARE_SUMMARY_PREFIX)
                     )
                     if mode == "sched-compare":
                         if saw_ready and saw_sched_compare_summary:
@@ -549,7 +591,9 @@ def run_qemu(timeout_seconds: int, mode: str) -> str:
         lines.append(read_buffer)
     output = "".join(lines)
     if process.returncode not in (0, -15, 143):
-        raise ValidationError(f"qemu exited with unexpected code {process.returncode}\n{output}")
+        raise ValidationError(
+            f"qemu exited with unexpected code {process.returncode}\n{output}"
+        )
     raise ValidationError("qemu exited before emitting complete validation fields")
 
 
@@ -612,9 +656,18 @@ def emit_summary(summary: ValidationSummary) -> str:
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Build, run, and validate the task QEMU smoke output.")
-    parser.add_argument("--timeout", type=int, default=8, help="QEMU timeout in seconds")
-    parser.add_argument("--log-path", type=Path, default=DEFAULT_LOG_PATH, help="Path for captured serial log")
+    parser = argparse.ArgumentParser(
+        description="Build, run, and validate the task QEMU smoke output."
+    )
+    parser.add_argument(
+        "--timeout", type=int, default=8, help="QEMU timeout in seconds"
+    )
+    parser.add_argument(
+        "--log-path",
+        type=Path,
+        default=DEFAULT_LOG_PATH,
+        help="Path for captured serial log",
+    )
     parser.add_argument(
         "--summary-path",
         type=Path,

@@ -66,7 +66,8 @@ static void bench_prepare_inputs(void) {
   for (int row = 0; row < BENCH_MATVEC_ROWS; row++) {
     g_matvec_out[row] = 0;
     for (int col = 0; col < BENCH_MATVEC_COLS; col++) {
-      g_matvec_matrix[row * BENCH_MATVEC_COLS + col] = ((row * 9) + col * 5) % 29;
+      g_matvec_matrix[row * BENCH_MATVEC_COLS + col] =
+          ((row * 9) + col * 5) % 29;
     }
   }
 }
@@ -88,8 +89,8 @@ static uint64_t bench_run_workload(void) {
 
     g_stencil_out[0] = g_stencil_src[0];
     for (int i = 1; i < BENCH_STENCIL_LENGTH - 1; i++) {
-      g_stencil_out[i] =
-          g_stencil_src[i - 1] + g_stencil_src[i] + g_stencil_src[i + 1] + round;
+      g_stencil_out[i] = g_stencil_src[i - 1] + g_stencil_src[i] +
+                         g_stencil_src[i + 1] + round;
     }
     g_stencil_out[BENCH_STENCIL_LENGTH - 1] =
         g_stencil_src[BENCH_STENCIL_LENGTH - 1];
@@ -105,7 +106,8 @@ static uint64_t bench_run_workload(void) {
       int sum = 0;
 
       for (int col = 0; col < BENCH_MATVEC_COLS; col++) {
-        sum += g_matvec_matrix[row * BENCH_MATVEC_COLS + col] * g_matvec_vec[col];
+        sum +=
+            g_matvec_matrix[row * BENCH_MATVEC_COLS + col] * g_matvec_vec[col];
       }
       g_matvec_out[row] = sum + round;
     }
