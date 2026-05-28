@@ -11,6 +11,8 @@ struct proc_image_ref {
   void *allocation;
   reg_t image_base;
   reg_t entry_pc;
+  uint32_t image_size;
+  uint32_t memory_size;
   const struct prog_symbol_entry *symtab;
   uint32_t symtab_count;
   char program_name[PROC_NAME_MAX];
@@ -553,6 +555,8 @@ static int proc_load_image(const char *path, int cwd_inode,
   image_ref->allocation = image_allocation;
   image_ref->image_base = (reg_t)image_allocation;
   image_ref->entry_pc = (reg_t)(image_allocation + header.entry_offset);
+  image_ref->image_size = header.image_size;
+  image_ref->memory_size = header.memory_size;
   image_ref->refs = 1;
 
   *out_header = header;
@@ -709,7 +713,7 @@ int proc_spawn_init_image(const char *path, const char *name, uint32_t priority,
 
   spawn_flags = (flags | TASK_FLAG_FOREGROUND) |
                 (uint32_t)proc_program_flags_from_image_flags(header.flags);
-  asm volatile("fence.i" ::: "memory");
+  sched_note_user_code_loaded();
   task_index = task_create_slot_from_pc_suspended(image_ref->entry_pc, priority,
                                                   spawn_flags);
   if (task_index < 0) {
@@ -764,7 +768,7 @@ int proc_spawn_image(const char *path, const char *name, uint32_t priority,
 
   spawn_flags =
       flags | (uint32_t)proc_program_flags_from_image_flags(header.flags);
-  asm volatile("fence.i" ::: "memory");
+  sched_note_user_code_loaded();
   task_index = task_create_slot_from_pc_suspended(image_ref->entry_pc, priority,
                                                   spawn_flags);
   if (task_index < 0) {
@@ -782,7 +786,7 @@ int proc_spawn_image(const char *path, const char *name, uint32_t priority,
   return pid;
 }
 
-int proc_spawn_shared_current_image_offset(reg_t entry_offset, const char *name,
+int proc_spawn_shared_current_image_offset(long entry_offset, const char *name,
                                            uint32_t priority, uint32_t flags,
                                            int parent_pid, int argc,
                                            const char *const argv[]) {
@@ -790,12 +794,10 @@ int proc_spawn_shared_current_image_offset(reg_t entry_offset, const char *name,
   int cwd_inode;
   int task_index;
   int pid;
-  reg_t shared_entry_pc;
   struct proc_image_ref *image_ref;
-
-  if (entry_offset < 0) {
-    return -1;
-  }
+  long shared_entry_pc;
+  long image_base;
+  long image_limit;
 
   sched_lock();
   parent_index = proc_current_entry_locked();
@@ -807,12 +809,20 @@ int proc_spawn_shared_current_image_offset(reg_t entry_offset, const char *name,
   image_ref = g_procs[parent_index].image_ref;
   image_ref->refs++;
   cwd_inode = g_procs[parent_index].cwd_inode;
-  shared_entry_pc = image_ref->image_base + entry_offset;
+  image_base = (long)image_ref->image_base;
+  image_limit = image_base + (long)image_ref->image_size;
+  shared_entry_pc = (long)image_ref->entry_pc + entry_offset;
   sched_unlock();
+
+  if (shared_entry_pc < image_base || shared_entry_pc >= image_limit) {
+    proc_release_image_ref(image_ref);
+    return -1;
+  }
 
   asm volatile("fence.i" ::: "memory");
   task_index =
-      task_create_slot_from_pc_suspended(shared_entry_pc, priority, flags);
+      task_create_slot_from_pc_suspended((reg_t)shared_entry_pc, priority,
+                                         flags);
   if (task_index < 0) {
     proc_release_image_ref(image_ref);
     return -1;
@@ -1192,14 +1202,7 @@ int proc_fd_write(int fd, const char *buf, uint32_t count) {
   switch (snapshot.type) {
   case PROC_FD_STDOUT:
   case PROC_FD_STDERR: {
-    uint32_t written = 0;
-
-    console_acquire();
-    for (written = 0; written < count; written++) {
-      uart_putc_raw(buf[written]);
-    }
-    console_release();
-    return (int)written;
+    return console_write(buf, count);
   }
   case PROC_FD_MEMFS:
     if (memfs_is_dir(snapshot.inode_index)) {

@@ -68,6 +68,8 @@ static enum sched_policy g_sched_policy = SCHED_POLICY_BASELINE;
 static int g_smoke_stats_emitted = 0;
 static uint8_t g_last_task_was_vector[MAXNUM_CPU];
 static uint8_t g_vector_bias_streak[MAXNUM_CPU];
+static volatile uint32_t g_user_code_generation = 0U;
+static uint32_t g_user_code_seen_generation[MAXNUM_CPU];
 // 抽奖调度的伪随机状态受 g_sched_lock 保护。
 static uint32_t g_lottery_state = 0x13572468U;
 static int g_preemption_enabled = 0;
@@ -76,6 +78,7 @@ static uint64_t sched_cycle_now(void);
 static void sched_validate_next_context_or_panic(reg_t hart, int previous,
                                                  int next,
                                                  struct context *next_context);
+static void sched_sync_user_icache_if_needed(reg_t hart);
 static int task_is_vector_locked(int task_id);
 static int pick_next_task_vector_aware_locked(reg_t hart);
 static int pick_highest_ready_priority_locked(void);
@@ -171,6 +174,28 @@ static inline reg_t align_down_reg(reg_t value, uint32_t alignment) {
 }
 
 static inline reg_t sched_initial_status(reg_t base) { return base; }
+
+void sched_note_user_code_loaded(void) {
+  asm volatile("fence.i" ::: "memory");
+  (void)__sync_add_and_fetch(&g_user_code_generation, 1U);
+}
+
+static void sched_sync_user_icache_if_needed(reg_t hart) {
+  uint32_t generation;
+
+  if (hart >= MAXNUM_CPU) {
+    panic("icache sync hart out of range");
+  }
+
+  generation = g_user_code_generation;
+  if (g_user_code_seen_generation[hart] == generation) {
+    return;
+  }
+
+  asm volatile("fence.i" ::: "memory");
+  __sync_synchronize();
+  g_user_code_seen_generation[hart] = generation;
+}
 
 #ifdef CONFIG_RVV
 static reg_t sched_task_initial_vs(uint32_t flags) {
@@ -556,6 +581,7 @@ static void task_make_ready_locked(int task_id) {
 
 static struct context *task_run_context_locked(reg_t hart, int task_id,
                                                uint64_t cycle_now) {
+  sched_sync_user_icache_if_needed(hart);
   g_current_task[hart] = task_id;
   g_tasks[task_id].state = TASK_RUNNING;
   g_tasks[task_id].run_count++;
