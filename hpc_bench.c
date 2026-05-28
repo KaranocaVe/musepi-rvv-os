@@ -15,7 +15,8 @@
 
 static struct bench_run_result g_bench_runs[TASK_BENCH_SAMPLES];
 
-static void bench_sort_runs_by_cycles(struct bench_run_result *runs, int count) {
+static void bench_sort_runs_by_cycles(struct bench_run_result *runs,
+                                      int count) {
   if (runs == NULL || count <= 1) {
     return;
   }

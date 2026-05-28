@@ -304,8 +304,7 @@ extern int task_create_slot_with_flags_suspended(task_entry_t entry,
                                                  uint32_t flags);
 extern int task_create_slot_with_flags(task_entry_t entry, uint32_t priority,
                                        uint32_t flags);
-extern int task_create_slot_from_pc_suspended(reg_t entry_pc,
-                                              uint32_t priority,
+extern int task_create_slot_from_pc_suspended(reg_t entry_pc, uint32_t priority,
                                               uint32_t flags);
 extern int task_create_slot_from_pc(reg_t entry_pc, uint32_t priority,
                                     uint32_t flags);
@@ -329,12 +328,9 @@ extern int proc_spawn_image(const char *path, const char *name,
 extern int proc_spawn_init_image(const char *path, const char *name,
                                  uint32_t priority, uint32_t flags, int argc,
                                  const char *const argv[]);
-extern int proc_spawn_shared_current_image_offset(reg_t entry_offset,
-                                                  const char *name,
-                                                  uint32_t priority,
-                                                  uint32_t flags,
-                                                  int parent_pid, int argc,
-                                                  const char *const argv[]);
+extern int proc_spawn_shared_current_image_offset(
+    reg_t entry_offset, const char *name, uint32_t priority, uint32_t flags,
+    int parent_pid, int argc, const char *const argv[]);
 extern int proc_prepare_schedule(int hart, int previous_task_index);
 extern void proc_on_task_exit(int task_index, int exit_status);
 extern int proc_current_pid(void);

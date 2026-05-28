@@ -61,8 +61,7 @@ static size_t emit_hex(char *out, size_t capacity, size_t pos,
 
   for (int i = width - 1; i >= 0; i--) {
     unsigned long digit = (value >> (i * 4)) & 0xFUL;
-    char ch = (digit < 10UL) ? (char)('0' + digit)
-                             : (char)('a' + digit - 10UL);
+    char ch = (digit < 10UL) ? (char)('0' + digit) : (char)('a' + digit - 10UL);
 
     buffer_putc(out, capacity, pos, ch);
     pos++;

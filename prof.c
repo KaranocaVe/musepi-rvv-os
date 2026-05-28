@@ -157,8 +157,9 @@ static void prof_bucket_resolve(struct prof_pc_bucket *bucket) {
   if (bucket == NULL) {
     return;
   }
-  if (proc_find_symbol_for_pc(bucket->pc, bucket->symbol, sizeof(bucket->symbol),
-                              &symbol_pc, &symbol_size, &pid, &prog) == 0) {
+  if (proc_find_symbol_for_pc(bucket->pc, bucket->symbol,
+                              sizeof(bucket->symbol), &symbol_pc, &symbol_size,
+                              &pid, &prog) == 0) {
     bucket->symbol_pc = symbol_pc;
     bucket->symbol_size = symbol_size;
     bucket->pid = pid;
@@ -209,8 +210,8 @@ static void prof_note_pc_sample_locked(int hart, reg_t pc) {
 }
 
 static void prof_append_trace_locked(int hart, int prev_task, int next_task,
-                                     int prev_pid, int next_pid, uint32_t reason,
-                                     reg_t pc) {
+                                     int prev_pid, int next_pid,
+                                     uint32_t reason, reg_t pc) {
   struct prof_hart_stats *stats;
   struct prof_trace_event *event;
   uint32_t slot;
@@ -263,20 +264,17 @@ static void prof_snapshot_local_hart_locked(int hart) {
   stats->last_cycle = prof_read_cycle();
   stats->last_instret = prof_read_instret();
   if ((stats->pmu_enabled_mask & PROF_PMU_BRANCH_MISSES) != 0U) {
-    stats->last_branch_misses =
-        prof_read_counter_value(PROF_PMU_BRANCH_MISSES);
+    stats->last_branch_misses = prof_read_counter_value(PROF_PMU_BRANCH_MISSES);
   }
   if ((stats->pmu_enabled_mask & PROF_PMU_BACKEND_STALLS) != 0U) {
     stats->last_backend_stalls =
         prof_read_counter_value(PROF_PMU_BACKEND_STALLS);
   }
   if ((stats->pmu_enabled_mask & PROF_PMU_DCACHE_MISSES) != 0U) {
-    stats->last_dcache_misses =
-        prof_read_counter_value(PROF_PMU_DCACHE_MISSES);
+    stats->last_dcache_misses = prof_read_counter_value(PROF_PMU_DCACHE_MISSES);
   }
   if ((stats->pmu_enabled_mask & PROF_PMU_ICACHE_MISSES) != 0U) {
-    stats->last_icache_misses =
-        prof_read_counter_value(PROF_PMU_ICACHE_MISSES);
+    stats->last_icache_misses = prof_read_counter_value(PROF_PMU_ICACHE_MISSES);
   }
   stats->baseline_pending = 0U;
 }
@@ -326,15 +324,15 @@ static uint32_t prof_pmu_setup_hart(void) {
     enabled |= PROF_PMU_BACKEND_STALLS;
   }
   if (prof_try_enable_counter(
-          5U, sbi_pmu_event_hw_cache(SBI_PMU_HW_CACHE_L1D,
-                                     SBI_PMU_HW_CACHE_OP_READ,
-                                     SBI_PMU_HW_CACHE_RESULT_MISS)) != 0) {
+          5U,
+          sbi_pmu_event_hw_cache(SBI_PMU_HW_CACHE_L1D, SBI_PMU_HW_CACHE_OP_READ,
+                                 SBI_PMU_HW_CACHE_RESULT_MISS)) != 0) {
     enabled |= PROF_PMU_DCACHE_MISSES;
   }
   if (prof_try_enable_counter(
-          6U, sbi_pmu_event_hw_cache(SBI_PMU_HW_CACHE_L1I,
-                                     SBI_PMU_HW_CACHE_OP_READ,
-                                     SBI_PMU_HW_CACHE_RESULT_MISS)) != 0) {
+          6U,
+          sbi_pmu_event_hw_cache(SBI_PMU_HW_CACHE_L1I, SBI_PMU_HW_CACHE_OP_READ,
+                                 SBI_PMU_HW_CACHE_RESULT_MISS)) != 0) {
     enabled |= PROF_PMU_ICACHE_MISSES;
   }
 #endif
@@ -479,8 +477,8 @@ void prof_note_schedule_event(int previous_task, int next_task, int prev_pid,
     reason = PROF_SCHED_REASON_BOOT;
   }
   g_prof.pending_sched_reason[hart] = PROF_SCHED_REASON_UNKNOWN;
-  prof_append_trace_locked((int)hart, previous_task, next_task, prev_pid, next_pid,
-                           reason, next_pc);
+  prof_append_trace_locked((int)hart, previous_task, next_task, prev_pid,
+                           next_pid, reason, next_pc);
   spin_unlock(&g_prof.lock);
 }
 
@@ -499,38 +497,43 @@ int prof_dump(int verbose_trace) {
         stats->icache_misses == 0U && stats->dcache_misses == 0U) {
       continue;
     }
-    kprintf("prof-hart hart=%d samples=%d cycles=%ld instret=%ld branch_misses=%ld backend_stalls=%ld icache_misses=%ld dcache_misses=%ld result=ok\n",
-            hart, (int)stats->pc_samples, (long)stats->user_cycles,
-            (long)stats->user_instret, (long)stats->branch_misses,
-            (long)stats->backend_stalls, (long)stats->icache_misses,
-            (long)stats->dcache_misses);
+    kprintf(
+        "prof-hart hart=%d samples=%d cycles=%ld instret=%ld branch_misses=%ld "
+        "backend_stalls=%ld icache_misses=%ld dcache_misses=%ld result=ok\n",
+        hart, (int)stats->pc_samples, (long)stats->user_cycles,
+        (long)stats->user_instret, (long)stats->branch_misses,
+        (long)stats->backend_stalls, (long)stats->icache_misses,
+        (long)stats->dcache_misses);
     for (int i = 0; i < PROF_PC_SAMPLE_BUCKETS; i++) {
       if (stats->buckets[i].samples == 0U) {
         continue;
       }
-      kprintf("prof-sample hart=%d samples=%d pc=0x%lx symbol=%s program=%s pid=%d sympc=0x%lx symsz=%d\n",
+      kprintf("prof-sample hart=%d samples=%d pc=0x%lx symbol=%s program=%s "
+              "pid=%d sympc=0x%lx symsz=%d\n",
               hart, (int)stats->buckets[i].samples,
               (unsigned long)stats->buckets[i].pc,
               stats->buckets[i].symbol[0] != '\0' ? stats->buckets[i].symbol
                                                   : "unknown",
               stats->buckets[i].program[0] != '\0' ? stats->buckets[i].program
                                                    : "unknown",
-              stats->buckets[i].pid,
-              (unsigned long)stats->buckets[i].symbol_pc,
+              stats->buckets[i].pid, (unsigned long)stats->buckets[i].symbol_pc,
               (int)stats->buckets[i].symbol_size);
     }
     if (verbose_trace != 0) {
-      uint32_t begin = (stats->ring_head + PROF_TRACE_RING_CAP - stats->ring_count) %
-                       PROF_TRACE_RING_CAP;
+      uint32_t begin =
+          (stats->ring_head + PROF_TRACE_RING_CAP - stats->ring_count) %
+          PROF_TRACE_RING_CAP;
 
       for (uint32_t i = 0; i < stats->ring_count; i++) {
         uint32_t slot = (begin + i) % PROF_TRACE_RING_CAP;
         struct prof_trace_event *event = &stats->ring[slot];
 
-        kprintf("prof-trace hart=%d cycle=%ld reason=%s prev_task=%d next_task=%d prev_pid=%d next_pid=%d next_pc=0x%lx\n",
-                event->hart, (long)event->cycle, prof_reason_name(event->reason),
-                event->prev_task, event->next_task, event->prev_pid,
-                event->next_pid, (unsigned long)event->pc);
+        kprintf("prof-trace hart=%d cycle=%ld reason=%s prev_task=%d "
+                "next_task=%d prev_pid=%d next_pid=%d next_pc=0x%lx\n",
+                event->hart, (long)event->cycle,
+                prof_reason_name(event->reason), event->prev_task,
+                event->next_task, event->prev_pid, event->next_pid,
+                (unsigned long)event->pc);
       }
     }
   }

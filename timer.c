@@ -36,8 +36,7 @@ static void timer_program_deadline_for_hart(int hart, uint64_t deadline) {
   struct sbiret ret = sbi_set_timer(deadline);
   if (ret.error != 0) {
     kprintf("sbi_set_timer error=%ld value=%ld deadline=%llu\n",
-            (long)ret.error, (long)ret.value,
-            (unsigned long long)deadline);
+            (long)ret.error, (long)ret.value, (unsigned long long)deadline);
     panic("sbi_set_timer failed");
   }
 }

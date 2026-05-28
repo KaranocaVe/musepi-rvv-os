@@ -23,7 +23,8 @@
 #endif
 
 #ifndef PLATFORM_RAM_LENGTH
-#define PLATFORM_RAM_LENGTH ((128 * 1024 * 1024) - (PLATFORM_RAM_BASE - 0x80000000))
+#define PLATFORM_RAM_LENGTH                                                    \
+  ((128 * 1024 * 1024) - (PLATFORM_RAM_BASE - 0x80000000))
 #endif
 
 #define PLATFORM_NAME "qemu-virt"
@@ -91,10 +92,9 @@
 #define PLIC_ENABLE_STRIDE 0x80U
 #define PLIC_CONTEXT_STRIDE 0x1000U
 #define PLIC_MENABLE(hart, id)                                                 \
-  (PLIC_BASE + 0x2000 + ((hart) * 2U) * PLIC_ENABLE_STRIDE +                  \
-   ((id) / 32U) * 4U)
+  (PLIC_BASE + 0x2000 + ((hart) * 2U) * PLIC_ENABLE_STRIDE + ((id) / 32U) * 4U)
 #define PLIC_SENABLE(hart, id)                                                 \
-  (PLIC_BASE + 0x2000 + ((hart) * 2U + 1U) * PLIC_ENABLE_STRIDE +             \
+  (PLIC_BASE + 0x2000 + ((hart) * 2U + 1U) * PLIC_ENABLE_STRIDE +              \
    ((id) / 32U) * 4U)
 #define PLIC_MTHRESHOLD(hart)                                                  \
   (PLIC_BASE + 0x200000 + ((hart) * 2U) * PLIC_CONTEXT_STRIDE)

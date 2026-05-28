@@ -186,8 +186,7 @@ static int sys_spawn(const char *prog, int argc, const char *const argv[]) {
 
 static int sys_spawn_self_image_offset(reg_t entry_offset, const char *name,
                                        uint32_t priority, uint32_t flags,
-                                       int argc,
-                                       const char *const argv[]) {
+                                       int argc, const char *const argv[]) {
   int parent_pid = proc_current_pid();
 
   return proc_spawn_shared_current_image_offset(entry_offset, name, priority,
@@ -199,7 +198,9 @@ static int sys_exit(int status) {
   return 0;
 }
 
-static int sys_waitpid(int pid, int *status) { return proc_waitpid(pid, status); }
+static int sys_waitpid(int pid, int *status) {
+  return proc_waitpid(pid, status);
+}
 
 static int sys_kill(int pid) { return proc_kill(pid); }
 
@@ -270,8 +271,8 @@ void do_syscall(struct context *cxt) {
     cxt->a0 = (reg_t)sys_sched_get_policy();
     break;
   case SYS_sched_get_task_stats:
-    cxt->a0 = (reg_t)sys_sched_get_task_stats(
-        (int)cxt->a0, (struct hpc_task_stats *)cxt->a1);
+    cxt->a0 = (reg_t)sys_sched_get_task_stats((int)cxt->a0,
+                                              (struct hpc_task_stats *)cxt->a1);
     break;
   case SYS_open:
     cxt->a0 = (reg_t)sys_open((const char *)cxt->a0, (int)cxt->a1);
@@ -301,9 +302,8 @@ void do_syscall(struct context *cxt) {
     cxt->a0 = (reg_t)sys_stat((const char *)cxt->a0, (struct stat *)cxt->a1);
     break;
   case SYS_spawn:
-    cxt->a0 =
-        (reg_t)sys_spawn((const char *)cxt->a0, (int)cxt->a1,
-                         (const char *const *)cxt->a2);
+    cxt->a0 = (reg_t)sys_spawn((const char *)cxt->a0, (int)cxt->a1,
+                               (const char *const *)cxt->a2);
     break;
   case SYS_spawn_self_image_offset:
     cxt->a0 = (reg_t)sys_spawn_self_image_offset(
@@ -326,8 +326,8 @@ void do_syscall(struct context *cxt) {
     cxt->a0 = (reg_t)sys_proc_argc();
     break;
   case SYS_proc_getarg:
-    cxt->a0 =
-        (reg_t)sys_proc_getarg((int)cxt->a0, (char *)cxt->a1, (uint32_t)cxt->a2);
+    cxt->a0 = (reg_t)sys_proc_getarg((int)cxt->a0, (char *)cxt->a1,
+                                     (uint32_t)cxt->a2);
     break;
   case SYS_prof_reset:
     cxt->a0 = (reg_t)sys_prof_reset();

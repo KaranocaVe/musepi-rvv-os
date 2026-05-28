@@ -47,8 +47,7 @@ int schedcmp_runtime_generation(void) {
 int schedcmp_runtime_policy(void) { return g_schedcmp_runtime.policy; }
 
 int schedcmp_runtime_complete(int generation, int failed) {
-  if (generation <= 0 ||
-      generation != (int)g_schedcmp_runtime.generation) {
+  if (generation <= 0 || generation != (int)g_schedcmp_runtime.generation) {
     return -1;
   }
   if (failed != 0) {

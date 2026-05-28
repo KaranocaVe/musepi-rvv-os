@@ -134,10 +134,10 @@ reg_t trap_handler(reg_t epc, reg_t cause, struct context *cxt) {
       return_pc += INSTRUCTION_SIZE_32BIT;
       break;
     default:
-      kprintf("Unhandled exception! hart=%d code=%d epc=%p tval=%p sscratch=%p last_switch=%p tp=%d\n",
+      kprintf("Unhandled exception! hart=%d code=%d epc=%p tval=%p sscratch=%p "
+              "last_switch=%p tp=%d\n",
               (int)r_tp(), (int)cause_code, (void *)epc, (void *)tval,
-              (void *)cxt, (void *)g_last_switch_target[r_tp()],
-              (int)cxt->tp);
+              (void *)cxt, (void *)g_last_switch_target[r_tp()], (int)cxt->tp);
       panic("Unhandled synchronous exception");
       break;
     }

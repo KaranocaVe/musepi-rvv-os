@@ -145,8 +145,8 @@ static void hpc_run_chunk_inline(int worker_id) {
   __sync_fetch_and_add(&g_hpc_runtime.completed_workers, 1U);
 }
 
-int hpc_parallel_for(int begin, int end, int grain, hpc_parallel_kernel_t kernel,
-                     void *arg) {
+int hpc_parallel_for(int begin, int end, int grain,
+                     hpc_parallel_kernel_t kernel, void *arg) {
   int worker_count;
   int dispatch_workers = 0;
   uint32_t generation;

@@ -76,8 +76,7 @@ static inline ptr_t block_prev(ptr_t block) {
 
   ptr_t prev_size = *heap_word(block - BLOCK_TAG_SIZE) & ~BLOCK_USED_FLAG;
 
-  if (prev_size < BLOCK_OVERHEAD ||
-      prev_size > (block - g_heap_start)) {
+  if (prev_size < BLOCK_OVERHEAD || prev_size > (block - g_heap_start)) {
     return 0;
   }
 

@@ -89,10 +89,9 @@ static void *sched_alloc_rvv_storage_raw(void);
 static reg_t sched_align_rvv_area(reg_t address);
 static void sched_context_attach_rvv_area(struct context *context, void *raw);
 #endif
-static int task_create_slot_with_flags_common(task_entry_t entry, reg_t entry_pc,
-                                              int use_entry_pc,
-                                              uint32_t priority,
-                                              uint32_t flags,
+static int task_create_slot_with_flags_common(task_entry_t entry,
+                                              reg_t entry_pc, int use_entry_pc,
+                                              uint32_t priority, uint32_t flags,
                                               int start_ready,
                                               int *out_task_id);
 
@@ -601,7 +600,8 @@ static void sched_validate_next_context_or_panic(reg_t hart, int previous,
   reg_t next_status;
 
   if (next_context == NULL) {
-    kprintf("schedule invalid next context: hart=%d previous=%d next=%d ptr=(null)\n",
+    kprintf("schedule invalid next context: hart=%d previous=%d next=%d "
+            "ptr=(null)\n",
             (int)hart, previous, next);
     panic("schedule next context null");
   }
@@ -612,7 +612,8 @@ static void sched_validate_next_context_or_panic(reg_t hart, int previous,
     return;
   }
 
-  kprintf("schedule invalid next context: hart=%d previous=%d next=%d ptr=%p status=0x%lx tp=0x%lx sp=0x%lx\n",
+  kprintf("schedule invalid next context: hart=%d previous=%d next=%d ptr=%p "
+          "status=0x%lx tp=0x%lx sp=0x%lx\n",
           (int)hart, previous, next, (void *)next_context,
           (unsigned long)next_status, (unsigned long)next_context->tp,
           (unsigned long)next_context->sp);
@@ -852,10 +853,8 @@ static int pick_next_task_vector_aware_locked(reg_t hart) {
       return vector_task;
     }
 
-    vector_task = pick_matching_vector_task_locked(hart,
-                                                   (uint32_t)highest_priority,
-                                                   0,
-                                                   VECTOR_AWARE_HEAD_WINDOW);
+    vector_task = pick_matching_vector_task_locked(
+        hart, (uint32_t)highest_priority, 0, VECTOR_AWARE_HEAD_WINDOW);
     if (vector_task >= 0) {
       return vector_task;
     }
@@ -1017,8 +1016,7 @@ int sched_set_policy(enum sched_policy policy) {
   int ok = 0;
 
   spin_lock(&g_sched_lock);
-  if (policy == SCHED_POLICY_BASELINE ||
-      policy == SCHED_POLICY_VECTOR_AWARE) {
+  if (policy == SCHED_POLICY_BASELINE || policy == SCHED_POLICY_VECTOR_AWARE) {
     g_sched_policy = policy;
     ok = 1;
   }
@@ -1115,12 +1113,14 @@ int sched_dump_stats(void) {
   }
   spin_unlock(&g_sched_lock);
 
-  kprintf("policy=%s total_switches=%d vector_switches=%d vector_mixed_switches=%d vector_affinity_hits=%d scheduler_cycles=%ld foreground_guard=%s\n",
-          sched_policy_name(policy), (int)stats.total_switches,
-          (int)stats.vector_switches, (int)stats.vector_mixed_switches,
-          (int)stats.vector_affinity_hits,
-          (long)stats.scheduler_cycles, "ok");
-  kprintf("kernel=stats-probe variant=%s cycles=%ld context_switches=%d vector_saves=%d vector_restores=%d scheduler_cycles=%ld result=ok\n",
+  kprintf(
+      "policy=%s total_switches=%d vector_switches=%d vector_mixed_switches=%d "
+      "vector_affinity_hits=%d scheduler_cycles=%ld foreground_guard=%s\n",
+      sched_policy_name(policy), (int)stats.total_switches,
+      (int)stats.vector_switches, (int)stats.vector_mixed_switches,
+      (int)stats.vector_affinity_hits, (long)stats.scheduler_cycles, "ok");
+  kprintf("kernel=stats-probe variant=%s cycles=%ld context_switches=%d "
+          "vector_saves=%d vector_restores=%d scheduler_cycles=%ld result=ok\n",
           sched_policy_name(policy), (long)total_run_cycles,
           (int)total_context_switches, (int)total_vector_saves,
           (int)total_vector_restores, (long)stats.scheduler_cycles);
@@ -1128,10 +1128,9 @@ int sched_dump_stats(void) {
 }
 
 // 创建任务并指定调度优先级和任务标志。
-static int task_create_slot_with_flags_common(task_entry_t entry, reg_t entry_pc,
-                                              int use_entry_pc,
-                                              uint32_t priority,
-                                              uint32_t flags,
+static int task_create_slot_with_flags_common(task_entry_t entry,
+                                              reg_t entry_pc, int use_entry_pc,
+                                              uint32_t priority, uint32_t flags,
                                               int start_ready,
                                               int *out_task_id) {
   void *stack_allocation;

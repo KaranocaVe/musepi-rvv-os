@@ -36,17 +36,19 @@ static const char *sched_compare_policy_name(enum sched_policy policy) {
   return policy == SCHED_POLICY_VECTOR_AWARE ? "vector-aware" : "baseline";
 }
 
-static void sched_compare_emit_phase_result(
-    const char *policy_name, uint64_t cycles, const struct hpc_stats *stats,
-    uint32_t failures) {
-  const char *name =
-      (policy_name == NULL) ? "unknown-policy" : policy_name;
+static void sched_compare_emit_phase_result(const char *policy_name,
+                                            uint64_t cycles,
+                                            const struct hpc_stats *stats,
+                                            uint32_t failures) {
+  const char *name = (policy_name == NULL) ? "unknown-policy" : policy_name;
 
   if (stats == NULL) {
     return;
   }
 
-  printf("sched-compare-phase policy=%s cycles=%ld vector_switches=%d vector_mixed_switches=%d vector_affinity_hits=%d context_switches=%d scheduler_cycles=%ld failures=%d result=%s\n",
+  printf("sched-compare-phase policy=%s cycles=%ld vector_switches=%d "
+         "vector_mixed_switches=%d vector_affinity_hits=%d context_switches=%d "
+         "scheduler_cycles=%ld failures=%d result=%s\n",
          name, (long)cycles, (int)stats->vector_switches,
          (int)stats->vector_mixed_switches, (int)stats->vector_affinity_hits,
          (int)stats->total_context_switches, (long)stats->scheduler_cycles,
@@ -65,7 +67,10 @@ static void sched_compare_emit_summary(
     return;
   }
 
-  printf("sched-compare-summary baseline_mixed=%d vector_aware_mixed=%d baseline_switches=%d vector_aware_switches=%d baseline_affinity_hits=%d vector_aware_affinity_hits=%d baseline_sched_cycles=%ld vector_aware_sched_cycles=%ld result=ok\n",
+  printf("sched-compare-summary baseline_mixed=%d vector_aware_mixed=%d "
+         "baseline_switches=%d vector_aware_switches=%d "
+         "baseline_affinity_hits=%d vector_aware_affinity_hits=%d "
+         "baseline_sched_cycles=%ld vector_aware_sched_cycles=%ld result=ok\n",
          (int)baseline->stats.vector_mixed_switches,
          (int)vector_aware->stats.vector_mixed_switches,
          (int)baseline->stats.vector_switches,
@@ -94,8 +99,8 @@ static void capture_sched_compare_task_stats_or_fail(
   result->task_count = count;
 }
 
-static void emit_sched_compare_task_stats(
-    const struct sched_compare_phase_result *result) {
+static void
+emit_sched_compare_task_stats(const struct sched_compare_phase_result *result) {
   if (result == NULL) {
     return;
   }
@@ -131,10 +136,11 @@ static void sched_compare_vector_task(struct sched_compare_task_state *state) {
         }
       }
       if (failed) {
-        printf("sched-compare-check task=%s generation=%d policy=%s result=fail\n",
-               state->name, generation,
-               sched_compare_policy_name(
-                   (enum sched_policy)schedcmp_runtime_policy()));
+        printf(
+            "sched-compare-check task=%s generation=%d policy=%s result=fail\n",
+            state->name, generation,
+            sched_compare_policy_name(
+                (enum sched_policy)schedcmp_runtime_policy()));
       }
       (void)schedcmp_runtime_complete(generation, failed);
     }
@@ -254,10 +260,9 @@ int sched_compare_service_run(void) {
       return -1;
     }
     capture_sched_compare_task_stats_or_fail(&phase_results[i]);
-    sched_compare_emit_phase_result(phase_results[i].policy_name,
-                                    cycle_end - cycle_begin,
-                                    &phase_results[i].stats,
-                                    phase_results[i].total_failures);
+    sched_compare_emit_phase_result(
+        phase_results[i].policy_name, cycle_end - cycle_begin,
+        &phase_results[i].stats, phase_results[i].total_failures);
     if (phase_results[i].total_failures != 0U) {
       schedcmp_runtime_request_shutdown();
       (void)schedcmp_runtime_wait_until_stopped();

@@ -72,8 +72,7 @@ static int memfs_find_child_locked(int dir_inode, const char *name) {
   for (int i = 0; i < dir->child_count; i++) {
     int child = dir->children[i];
 
-    if (child >= 0 && child < MEMFS_MAX_INODES &&
-        g_memfs_inodes[child].used &&
+    if (child >= 0 && child < MEMFS_MAX_INODES && g_memfs_inodes[child].used &&
         util_str_eq(g_memfs_inodes[child].name, name)) {
       return child;
     }
@@ -143,7 +142,7 @@ static int memfs_resolve_component_locked(int current, const char *component) {
       return 0;
     }
     return g_memfs_inodes[current].parent >= 0 ? g_memfs_inodes[current].parent
-                                                : 0;
+                                               : 0;
   }
   return memfs_find_child_locked(current, component);
 }
@@ -707,9 +706,8 @@ int memfs_write_file_at(int cwd_inode, const char *path, const void *buf,
   g_memfs_inodes[inode_index].size = 0;
   spin_unlock(&g_memfs_lock);
 
-  if (count > 0U &&
-      memfs_file_write(inode_index, &offset, (const char *)buf, count, 1) !=
-          (int)count) {
+  if (count > 0U && memfs_file_write(inode_index, &offset, (const char *)buf,
+                                     count, 1) != (int)count) {
     return -1;
   }
   return 0;

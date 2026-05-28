@@ -189,7 +189,8 @@ static void proc_complete_blocked_syscall_locked(int proc_index, reg_t retval) {
   }
 
   task_index = g_procs[proc_index].task_index;
-  if (task_index < 0 || sched_task_state_locked(task_index) != PROC_STATE_BLOCKED) {
+  if (task_index < 0 ||
+      sched_task_state_locked(task_index) != PROC_STATE_BLOCKED) {
     return;
   }
 
@@ -361,7 +362,7 @@ static void proc_notify_waiter_on_exit_locked(int child_pid, int parent_pid,
     *g_procs[parent_index].wait_status_ptr = exit_status;
   }
   if (sched_task_state_locked(g_procs[parent_index].task_index) ==
-      PROC_STATE_BLOCKED &&
+          PROC_STATE_BLOCKED &&
       child_index >= 0 && g_procs[child_index].used &&
       sched_task_state_locked(g_procs[child_index].task_index) ==
           PROC_STATE_ZOMBIE) {
@@ -382,9 +383,10 @@ static void proc_reparent_children_locked(int from_pid, int to_pid) {
   }
 }
 
-static int proc_bind_slot_locked(int task_index, const char *name, uint32_t flags,
-                                 int is_init, int parent_pid, int argc,
-                                 const char *const argv[], int cwd_inode,
+static int proc_bind_slot_locked(int task_index, const char *name,
+                                 uint32_t flags, int is_init, int parent_pid,
+                                 int argc, const char *const argv[],
+                                 int cwd_inode,
                                  struct proc_image_ref *image_ref) {
   int proc_index = proc_find_free_index_locked();
   int pid;
@@ -398,8 +400,9 @@ static int proc_bind_slot_locked(int task_index, const char *name, uint32_t flag
   g_procs[proc_index].used = 1;
   g_procs[proc_index].pid = pid;
   g_procs[proc_index].ppid =
-      is_init ? 0
-              : (parent_pid > 0 ? parent_pid : proc_effective_init_pid_locked());
+      is_init
+          ? 0
+          : (parent_pid > 0 ? parent_pid : proc_effective_init_pid_locked());
   g_procs[proc_index].task_index = task_index;
   g_procs[proc_index].is_init = is_init;
   g_procs[proc_index].wait_target_pid = 0;
@@ -430,8 +433,8 @@ static int proc_spawn_task_locked(int task_index, const char *name,
   int pid;
   int proc_index;
 
-  pid = proc_bind_slot_locked(task_index, name, flags, is_init, parent_pid, argc,
-                              argv, cwd_inode, image_ref);
+  pid = proc_bind_slot_locked(task_index, name, flags, is_init, parent_pid,
+                              argc, argv, cwd_inode, image_ref);
   if (pid < 0) {
     return -1;
   }
@@ -575,7 +578,8 @@ static int proc_attach_symtab(struct proc_image_ref *image_ref,
   }
 
   image_ref->symtab = (const struct prog_symbol_entry *)symtab;
-  image_ref->symtab_count = symtab_size / (uint32_t)sizeof(struct prog_symbol_entry);
+  image_ref->symtab_count =
+      symtab_size / (uint32_t)sizeof(struct prog_symbol_entry);
   return 0;
 }
 
@@ -597,7 +601,8 @@ static int proc_reserve_fd_locked(struct proc_entry *proc) {
   return fd;
 }
 
-static void proc_release_fd_reservation_locked(struct proc_entry *proc, int fd) {
+static void proc_release_fd_reservation_locked(struct proc_entry *proc,
+                                               int fd) {
   if (proc == NULL || fd < 3 || fd >= PROC_MAX_FDS ||
       proc->fds[fd].type != PROC_FD_RESERVED) {
     return;
@@ -640,22 +645,21 @@ void proc_init(void) {
 
 void proc_init_hart(void) {}
 
-int proc_spawn_init_task(task_entry_t entry, const char *name, uint32_t priority,
-                         uint32_t flags, int argc,
+int proc_spawn_init_task(task_entry_t entry, const char *name,
+                         uint32_t priority, uint32_t flags, int argc,
                          const char *const argv[]) {
   int task_index;
   int pid;
 
-  task_index =
-      task_create_slot_with_flags_suspended(entry, priority,
-                                            flags | TASK_FLAG_FOREGROUND);
+  task_index = task_create_slot_with_flags_suspended(
+      entry, priority, flags | TASK_FLAG_FOREGROUND);
   if (task_index < 0) {
     return -1;
   }
 
   sched_lock();
-  pid = proc_spawn_task_locked(task_index, name, flags | TASK_FLAG_FOREGROUND, 1,
-                               0, argc, argv, 0, NULL);
+  pid = proc_spawn_task_locked(task_index, name, flags | TASK_FLAG_FOREGROUND,
+                               1, 0, argc, argv, 0, NULL);
   sched_unlock();
   return pid;
 }
@@ -681,8 +685,7 @@ int proc_spawn(task_entry_t entry, const char *name, uint32_t priority,
 }
 
 int proc_spawn_init_image(const char *path, const char *name, uint32_t priority,
-                          uint32_t flags, int argc,
-                          const char *const argv[]) {
+                          uint32_t flags, int argc, const char *const argv[]) {
   struct prog_image_header header;
   struct proc_image_ref *image_ref = NULL;
   const uint8_t *symtab = NULL;
@@ -704,20 +707,19 @@ int proc_spawn_init_image(const char *path, const char *name, uint32_t priority,
     return -1;
   }
 
-  spawn_flags =
-      (flags | TASK_FLAG_FOREGROUND) |
-      (uint32_t)proc_program_flags_from_image_flags(header.flags);
+  spawn_flags = (flags | TASK_FLAG_FOREGROUND) |
+                (uint32_t)proc_program_flags_from_image_flags(header.flags);
   asm volatile("fence.i" ::: "memory");
-  task_index =
-      task_create_slot_from_pc_suspended(image_ref->entry_pc, priority, spawn_flags);
+  task_index = task_create_slot_from_pc_suspended(image_ref->entry_pc, priority,
+                                                  spawn_flags);
   if (task_index < 0) {
     proc_release_image_ref(image_ref);
     return -1;
   }
 
   sched_lock();
-  pid = proc_spawn_task_locked(task_index, name, spawn_flags, 1, 0, argc, argv, 0,
-                               image_ref);
+  pid = proc_spawn_task_locked(task_index, name, spawn_flags, 1, 0, argc, argv,
+                               0, image_ref);
   sched_unlock();
   if (pid < 0) {
     proc_release_image_ref(image_ref);
@@ -760,19 +762,19 @@ int proc_spawn_image(const char *path, const char *name, uint32_t priority,
     return -1;
   }
 
-  spawn_flags = flags | (uint32_t)proc_program_flags_from_image_flags(header.flags);
+  spawn_flags =
+      flags | (uint32_t)proc_program_flags_from_image_flags(header.flags);
   asm volatile("fence.i" ::: "memory");
-  task_index =
-      task_create_slot_from_pc_suspended(image_ref->entry_pc, priority, spawn_flags);
+  task_index = task_create_slot_from_pc_suspended(image_ref->entry_pc, priority,
+                                                  spawn_flags);
   if (task_index < 0) {
     proc_release_image_ref(image_ref);
     return -1;
   }
 
   sched_lock();
-  pid = proc_spawn_task_locked(task_index, name, spawn_flags,
-                               0,
-                               parent_pid, argc, argv, cwd_inode, image_ref);
+  pid = proc_spawn_task_locked(task_index, name, spawn_flags, 0, parent_pid,
+                               argc, argv, cwd_inode, image_ref);
   sched_unlock();
   if (pid < 0) {
     proc_release_image_ref(image_ref);
@@ -809,15 +811,17 @@ int proc_spawn_shared_current_image_offset(reg_t entry_offset, const char *name,
   sched_unlock();
 
   asm volatile("fence.i" ::: "memory");
-  task_index = task_create_slot_from_pc_suspended(shared_entry_pc, priority, flags);
+  task_index =
+      task_create_slot_from_pc_suspended(shared_entry_pc, priority, flags);
   if (task_index < 0) {
     proc_release_image_ref(image_ref);
     return -1;
   }
 
   sched_lock();
-  pid = proc_spawn_task_locked(task_index, name != NULL ? name : "worker", flags,
-                               0, parent_pid, argc, argv, cwd_inode, image_ref);
+  pid =
+      proc_spawn_task_locked(task_index, name != NULL ? name : "worker", flags,
+                             0, parent_pid, argc, argv, cwd_inode, image_ref);
   sched_unlock();
   if (pid < 0) {
     proc_release_image_ref(image_ref);
@@ -1147,7 +1151,8 @@ int proc_fd_read(int fd, char *buf, uint32_t count) {
     if (result > 0) {
       sched_lock();
       proc_index = proc_current_entry_locked();
-      if (proc_index >= 0 && g_procs[proc_index].fds[fd].type == PROC_FD_MEMFS &&
+      if (proc_index >= 0 &&
+          g_procs[proc_index].fds[fd].type == PROC_FD_MEMFS &&
           g_procs[proc_index].fds[fd].inode_index == snapshot.inode_index &&
           g_procs[proc_index].fds[fd].offset == snapshot.offset) {
         g_procs[proc_index].fds[fd].offset = new_offset;
@@ -1205,7 +1210,8 @@ int proc_fd_write(int fd, const char *buf, uint32_t count) {
     if (result > 0) {
       sched_lock();
       proc_index = proc_current_entry_locked();
-      if (proc_index >= 0 && g_procs[proc_index].fds[fd].type == PROC_FD_MEMFS &&
+      if (proc_index >= 0 &&
+          g_procs[proc_index].fds[fd].type == PROC_FD_MEMFS &&
           g_procs[proc_index].fds[fd].inode_index == snapshot.inode_index &&
           g_procs[proc_index].fds[fd].offset == snapshot.offset) {
         g_procs[proc_index].fds[fd].offset = new_offset;
