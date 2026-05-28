@@ -6,6 +6,22 @@ static int shell_arg_is(char **argv, int argc, int index,
   return index < argc && util_str_eq(argv[index], expected);
 }
 
+static void shell_copy_text(char *dst, unsigned int cap, unsigned int *pos,
+                            const char *src) {
+  unsigned int cursor = pos != NULL ? *pos : 0U;
+  unsigned int i = 0U;
+
+  if (dst == NULL || cap == 0U || pos == NULL || src == NULL) {
+    return;
+  }
+
+  while (src[i] != '\0' && cursor + 1U < cap) {
+    dst[cursor++] = src[i++];
+  }
+  dst[cursor] = '\0';
+  *pos = cursor;
+}
+
 static int parse_words(char *line, char *argv[], int max_args) {
   int argc = 0;
   int i = 0;
@@ -103,14 +119,21 @@ static void shell_print_usage(const char *topic) {
   }
 }
 
-static void print_prompt(void) {
+static void build_prompt(char *buf, unsigned int cap) {
   char cwd[MEMFS_PATH_MAX];
+  unsigned int pos = 0U;
 
+  if (buf == NULL || cap == 0U) {
+    return;
+  }
   if (getcwd(cwd, sizeof(cwd)) != 0) {
     cwd[0] = '/';
     cwd[1] = '\0';
   }
-  printf("[%s] musepi$ ", cwd);
+  buf[0] = '\0';
+  shell_copy_text(buf, cap, &pos, "[");
+  shell_copy_text(buf, cap, &pos, cwd);
+  shell_copy_text(buf, cap, &pos, "] musepi$ ");
 }
 
 static void shell_cmd_ps(void) {
@@ -230,14 +253,15 @@ static void shell_show_banner(void) {
 
 static void task_shell(void) {
   char line[128];
+  char prompt[MEMFS_PATH_MAX + 16];
   char *argv[PROC_MAX_ARGS];
 
   shell_show_banner();
   while (1) {
     int argc;
 
-    print_prompt();
-    if (read_line(line, sizeof(line)) < 0) {
+    build_prompt(prompt, sizeof(prompt));
+    if (read_line(prompt, line, sizeof(line)) < 0) {
       puts("read error");
       continue;
     }

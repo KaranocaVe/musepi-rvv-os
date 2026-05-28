@@ -3,6 +3,14 @@
 
 #define USER_PRINTF_BUFFER_SIZE 256U
 #define USER_SCAN_DEFAULT_WIDTH 127
+enum console_edit_op {
+  CONSOLE_EDIT_BEGIN = 1,
+  CONSOLE_EDIT_UPDATE = 2,
+  CONSOLE_EDIT_COMMIT = 3,
+  CONSOLE_EDIT_ABORT = 4,
+  CONSOLE_EDIT_CLEAR_SCREEN = 5,
+};
+
 // 简化 scanf 只支持一个字符的回退，足够处理 %s/%d 后遇到的分隔符。
 static int g_scan_has_pushback = 0;
 static char g_scan_pushback = '\0';
@@ -216,10 +224,13 @@ int puts(const char *s) {
   return len + 1;
 }
 
-int read_line(char *buf, unsigned int cap) {
+int read_line(const char *prompt, char *buf, unsigned int cap) {
   unsigned int len = 0;
 
   if (buf == NULL || cap < 2U) {
+    return -1;
+  }
+  if (console_edit(CONSOLE_EDIT_BEGIN, prompt != NULL ? prompt : "", 0U) != 0) {
     return -1;
   }
 
@@ -228,6 +239,7 @@ int read_line(char *buf, unsigned int cap) {
     int n = read(0, &ch, 1U);
 
     if (n < 0) {
+      (void)console_edit(CONSOLE_EDIT_ABORT, NULL, 0U);
       return -1;
     }
     if (n == 0) {
@@ -240,43 +252,37 @@ int read_line(char *buf, unsigned int cap) {
     if (ch == '\b' || ch == 0x7f) {
       if (len > 0U) {
         len--;
-        (void)write(1, "\b \b", 3U);
+        (void)console_edit(CONSOLE_EDIT_UPDATE, buf, len);
       }
       continue;
     }
     if (ch == 0x15) {
-      while (len > 0U) {
-        len--;
-        (void)write(1, "\b \b", 3U);
-      }
+      len = 0U;
+      (void)console_edit(CONSOLE_EDIT_UPDATE, buf, len);
       continue;
     }
     if (ch == 0x17) {
       while (len > 0U && (buf[len - 1] == ' ' || buf[len - 1] == '\t')) {
         len--;
-        (void)write(1, "\b \b", 3U);
       }
       while (len > 0U && buf[len - 1] != ' ' && buf[len - 1] != '\t') {
         len--;
-        (void)write(1, "\b \b", 3U);
       }
+      (void)console_edit(CONSOLE_EDIT_UPDATE, buf, len);
       continue;
     }
     if (ch == 0x0c) {
-      (void)write(1, "\033[2J\033[H", 7U);
-      for (unsigned int i = 0; i < len; i++) {
-        (void)write(1, &buf[i], 1U);
-      }
+      (void)console_edit(CONSOLE_EDIT_CLEAR_SCREEN, NULL, 0U);
       continue;
     }
     if (ch == '\n') {
-      (void)write(1, "\n", 1U);
       buf[len] = '\0';
+      (void)console_edit(CONSOLE_EDIT_COMMIT, NULL, 0U);
       return (int)len;
     }
     if (len + 1U < cap) {
       buf[len++] = ch;
-      (void)write(1, &ch, 1U);
+      (void)console_edit(CONSOLE_EDIT_UPDATE, buf, len);
     }
   }
 }

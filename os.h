@@ -78,6 +78,13 @@ extern void uart_puts_raw(const char *s);
 extern void console_init(void);
 extern void console_acquire(void);
 extern void console_release(void);
+extern int console_write(const char *buf, uint32_t count);
+extern int console_write_locked(const char *buf, uint32_t count);
+extern void console_edit_begin(const char *prompt);
+extern void console_edit_update(const char *buf, uint32_t len);
+extern void console_edit_commit(void);
+extern void console_edit_abort(void);
+extern void console_edit_clear_screen(void);
 extern reg_t boot_hartid(void);
 extern volatile uint32_t g_boot_claim;
 extern volatile uint32_t g_boot_release_flag;
@@ -273,6 +280,7 @@ extern int sched_current_task_index(void);
 extern int sched_task_state(int task_index);
 extern int sched_task_priority(int task_index);
 extern uint32_t sched_task_flags(int task_index);
+extern void sched_note_user_code_loaded(void);
 extern void sched_lock(void);
 extern void sched_unlock(void);
 extern int sched_current_task_index_locked(void);
@@ -329,7 +337,7 @@ extern int proc_spawn_init_image(const char *path, const char *name,
                                  uint32_t priority, uint32_t flags, int argc,
                                  const char *const argv[]);
 extern int proc_spawn_shared_current_image_offset(
-    reg_t entry_offset, const char *name, uint32_t priority, uint32_t flags,
+    long entry_offset, const char *name, uint32_t priority, uint32_t flags,
     int parent_pid, int argc, const char *const argv[]);
 extern int proc_prepare_schedule(int hart, int previous_task_index);
 extern void proc_on_task_exit(int task_index, int exit_status);

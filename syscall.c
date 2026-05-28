@@ -5,6 +5,14 @@
 #define SYS_WRITE_MAX 1024U
 #define SYS_READ_MAX 1024U
 
+enum console_edit_op {
+  CONSOLE_EDIT_BEGIN = 1,
+  CONSOLE_EDIT_UPDATE = 2,
+  CONSOLE_EDIT_COMMIT = 3,
+  CONSOLE_EDIT_ABORT = 4,
+  CONSOLE_EDIT_CLEAR_SCREEN = 5,
+};
+
 // 将当前 hart id 写入用户提供的指针，成功返回 0。
 static int sys_gethid(unsigned int *ptr_hid) {
   if (ptr_hid == NULL) {
@@ -184,7 +192,7 @@ static int sys_spawn(const char *prog, int argc, const char *const argv[]) {
   return user_spawn_program(prog, argc, argv);
 }
 
-static int sys_spawn_self_image_offset(reg_t entry_offset, const char *name,
+static int sys_spawn_self_image_offset(long entry_offset, const char *name,
                                        uint32_t priority, uint32_t flags,
                                        int argc, const char *const argv[]) {
   int parent_pid = proc_current_pid();
@@ -224,6 +232,28 @@ static int sys_prof_dump(int verbose_trace) { return prof_dump(verbose_trace); }
 static int sys_yield(void) {
   task_yield();
   return 0;
+}
+
+static int sys_console_edit(int op, const char *buf, uint32_t len) {
+  switch (op) {
+  case CONSOLE_EDIT_BEGIN:
+    console_edit_begin(buf != NULL ? buf : "");
+    return 0;
+  case CONSOLE_EDIT_UPDATE:
+    console_edit_update(buf, len);
+    return 0;
+  case CONSOLE_EDIT_COMMIT:
+    console_edit_commit();
+    return 0;
+  case CONSOLE_EDIT_ABORT:
+    console_edit_abort();
+    return 0;
+  case CONSOLE_EDIT_CLEAR_SCREEN:
+    console_edit_clear_screen();
+    return 0;
+  default:
+    return -1;
+  }
 }
 
 // 根据保存在上下文中的系统调用号分发，并把返回值写回 a0。
@@ -337,6 +367,10 @@ void do_syscall(struct context *cxt) {
     break;
   case SYS_yield:
     cxt->a0 = (reg_t)sys_yield();
+    break;
+  case SYS_console_edit:
+    cxt->a0 = (reg_t)sys_console_edit((int)cxt->a0, (const char *)cxt->a1,
+                                      (uint32_t)cxt->a2);
     break;
   default:
     kprintf("Unknown syscall no: %d\n", (int)syscall_num);

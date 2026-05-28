@@ -227,4 +227,11 @@ prof_dump_user:
 	ecall
 	ret
 
+	.globl console_edit
+	.balign 4
+console_edit:
+	li	a7, SYS_console_edit
+	ecall
+	ret
+
 	.end

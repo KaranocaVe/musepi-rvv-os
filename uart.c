@@ -42,6 +42,8 @@ static inline void uart_write_reg(unsigned int reg, uint8_t value) {
 }
 
 #define UART_RX_BUFFER_SIZE 128U
+#define CONSOLE_EDIT_PROMPT_MAX 160U
+#define CONSOLE_EDIT_LINE_MAX 128U
 #define CONSOLE_NO_OWNER ((reg_t)(~(reg_t)0U))
 
 static volatile uint32_t g_rx_head = 0;
@@ -53,6 +55,14 @@ static reg_t g_console_owner = CONSOLE_NO_OWNER;
 static uint32_t g_console_depth = 0;
 static uint32_t g_console_ready = 0;
 static uint32_t g_rx_last_was_cr = 0U;
+static struct {
+  uint32_t active;
+  uint32_t prompt_len;
+  uint32_t line_len;
+  uint32_t rendered_len;
+  char prompt[CONSOLE_EDIT_PROMPT_MAX];
+  char line[CONSOLE_EDIT_LINE_MAX];
+} g_console_edit;
 
 // 返回环形缓冲区的下一个索引。
 static inline uint32_t rx_next_index(uint32_t index) {
@@ -77,6 +87,39 @@ static inline int console_is_ready(void) { return g_console_ready != 0U; }
 // 判断当前 hart 是否正持有可重入控制台锁。
 static inline int console_owned_by_current_hart(void) {
   return g_console_owner == r_tp() && g_console_depth != 0U;
+}
+
+static void console_edit_reset_locked(void) {
+  util_zero(&g_console_edit, sizeof(g_console_edit));
+}
+
+static void console_edit_clear_render_locked(void) {
+  if (g_console_edit.rendered_len == 0U) {
+    return;
+  }
+
+  uart_putc_raw('\r');
+  for (uint32_t i = 0; i < g_console_edit.rendered_len; i++) {
+    uart_putc_raw(' ');
+  }
+  uart_putc_raw('\r');
+}
+
+static void console_edit_render_locked(void) {
+  console_edit_clear_render_locked();
+  if (g_console_edit.active == 0U) {
+    g_console_edit.rendered_len = 0U;
+    return;
+  }
+
+  for (uint32_t i = 0; i < g_console_edit.prompt_len; i++) {
+    uart_putc_raw(g_console_edit.prompt[i]);
+  }
+  for (uint32_t i = 0; i < g_console_edit.line_len; i++) {
+    uart_putc_raw(g_console_edit.line[i]);
+  }
+  g_console_edit.rendered_len =
+      g_console_edit.prompt_len + g_console_edit.line_len;
 }
 
 // 把字符放入 UART 接收环形缓冲；缓冲满时丢弃新字符。
@@ -164,6 +207,7 @@ void console_init(void) {
   g_console_owner = CONSOLE_NO_OWNER;
   g_console_depth = 0U;
   g_console_ready = 1U;
+  console_edit_reset_locked();
 }
 
 // 获取可重入控制台锁，保护多 hart 控制台输出。
@@ -200,6 +244,96 @@ void console_release(void) {
   }
 }
 
+int console_write_locked(const char *buf, uint32_t count) {
+  uint32_t written = 0;
+  int redraw = g_console_edit.active != 0U;
+
+  if (buf == NULL) {
+    return -1;
+  }
+
+  if (redraw) {
+    console_edit_clear_render_locked();
+  }
+  for (written = 0; written < count; written++) {
+    uart_putc_raw(buf[written]);
+  }
+  if (redraw) {
+    if (count == 0U || buf[count - 1U] != '\n') {
+      uart_putc_raw('\n');
+    }
+    console_edit_render_locked();
+  }
+  return (int)written;
+}
+
+int console_write(const char *buf, uint32_t count) {
+  int result;
+
+  console_acquire();
+  result = console_write_locked(buf, count);
+  console_release();
+  return result;
+}
+
+void console_edit_begin(const char *prompt) {
+  uint32_t i = 0U;
+
+  console_acquire();
+  console_edit_reset_locked();
+  g_console_edit.active = 1U;
+  if (prompt != NULL) {
+    while (prompt[i] != '\0' && i + 1U < sizeof(g_console_edit.prompt)) {
+      g_console_edit.prompt[i] = prompt[i];
+      i++;
+    }
+  }
+  g_console_edit.prompt_len = i;
+  console_edit_render_locked();
+  console_release();
+}
+
+void console_edit_update(const char *buf, uint32_t len) {
+  console_acquire();
+  if (g_console_edit.active == 0U) {
+    console_release();
+    return;
+  }
+
+  if (len >= sizeof(g_console_edit.line)) {
+    len = sizeof(g_console_edit.line) - 1U;
+  }
+  for (uint32_t i = 0; i < len; i++) {
+    g_console_edit.line[i] = buf != NULL ? buf[i] : '\0';
+  }
+  g_console_edit.line_len = len;
+  console_edit_render_locked();
+  console_release();
+}
+
+void console_edit_commit(void) {
+  console_acquire();
+  g_console_edit.active = 0U;
+  g_console_edit.rendered_len = 0U;
+  uart_putc_raw('\n');
+  console_release();
+}
+
+void console_edit_abort(void) {
+  console_acquire();
+  console_edit_clear_render_locked();
+  console_edit_reset_locked();
+  uart_putc_raw('\n');
+  console_release();
+}
+
+void console_edit_clear_screen(void) {
+  console_acquire();
+  uart_puts_raw("\033[2J\033[H");
+  console_edit_render_locked();
+  console_release();
+}
+
 // 直接向 UART 发送一个字符，不获取控制台锁。
 int uart_putc_raw(char ch) {
   if (ch == '\n') {
@@ -222,17 +356,15 @@ void uart_puts_raw(const char *s) {
 
 // 加锁后向 UART 发送一个字符。
 int uart_putc(char ch) {
-  console_acquire();
-  uart_putc_raw(ch);
-  console_release();
-  return 0;
+  return console_write(&ch, 1U);
 }
 
 // 加锁后向 UART 发送字符串。
 void uart_puts(const char *s) {
-  console_acquire();
-  uart_puts_raw(s);
-  console_release();
+  if (s == NULL) {
+    return;
+  }
+  (void)console_write(s, (uint32_t)util_str_len(s));
 }
 
 // 从 UART 软件接收缓冲读取一个字符；无字符时返回 -1。

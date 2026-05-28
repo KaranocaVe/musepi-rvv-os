@@ -59,7 +59,7 @@ extern int getcwd(char *buf, unsigned int cap);
 extern int readdir(int fd, struct dirent *out);
 extern int stat(const char *path, struct stat *out);
 extern int spawn(const char *prog, int argc, const char *const argv[]);
-extern int spawn_self_image_offset(reg_t entry_offset, const char *name,
+extern int spawn_self_image_offset(long entry_offset, const char *name,
                                    unsigned int priority, unsigned int flags,
                                    int argc, const char *const argv[]);
 extern noreturn void proc_exit(int status);
@@ -118,6 +118,7 @@ extern void user_emit_stats_contract_probe(const char *label);
 extern int printf(const char *fmt, ...);
 extern int scanf(const char *fmt, ...);
 extern int puts(const char *s);
-extern int read_line(char *buf, unsigned int cap);
+extern int read_line(const char *prompt, char *buf, unsigned int cap);
+extern int console_edit(int op, const char *buf, unsigned int len);
 
 #endif // __USER_API_H__
