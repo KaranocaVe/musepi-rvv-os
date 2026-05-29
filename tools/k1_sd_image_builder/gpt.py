@@ -87,12 +87,12 @@ def build_protective_mbr(layout: ImageLayout, bootinfo_prefix: bytes) -> bytes:
         0x00,
         b"\x00\x02\x00",
         0xEE,
-        b"\xFF\xFF\xFF",
+        b"\xff\xff\xff",
         start_lba,
         lba_count,
     )
     sector[446 : 446 + 16] = entry
-    sector[510:512] = b"\x55\xAA"
+    sector[510:512] = b"\x55\xaa"
     return bytes(sector)
 
 

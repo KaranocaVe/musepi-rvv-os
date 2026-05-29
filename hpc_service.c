@@ -139,6 +139,7 @@ static uint64_t g_hpc_matvec_parallel_cycles;
 static int g_hpc_dot_scalar_result;
 static int g_hpc_dot_rvv_result;
 static int g_hpc_dot_parallel_result;
+static int g_hpc_worker_pids[HPC_SMOKE_WORKERS];
 
 static void hpc_fail(void) {
   puts("hpc failed");
@@ -546,8 +547,8 @@ static int hpc_bench_validate_stencil_rvv(void *arg) {
 
 static int hpc_bench_validate_stencil_parallel(void *arg) {
   (void)arg;
-  hpc_validate_i32_array(g_hpc_stencil_parallel_out,
-                         g_hpc_stencil_scalar_out, HPC_STENCIL_LENGTH);
+  hpc_validate_i32_array(g_hpc_stencil_parallel_out, g_hpc_stencil_scalar_out,
+                         HPC_STENCIL_LENGTH);
   return 0;
 }
 
@@ -565,8 +566,8 @@ static int hpc_bench_run_dot_scalar(void *arg) {
 
 static int hpc_bench_run_dot_rvv(void *arg) {
   (void)arg;
-  g_hpc_dot_rvv_result = dot_rvv_kernel_range(0, 0, HPC_DOT_LENGTH,
-                                              &g_hpc_dot_job);
+  g_hpc_dot_rvv_result =
+      dot_rvv_kernel_range(0, 0, HPC_DOT_LENGTH, &g_hpc_dot_job);
   return 0;
 }
 
@@ -668,20 +669,23 @@ static int hpc_service_run_once(void) {
   if (hpc_get_stats(&stats) != 0) {
     return -1;
   }
-  printf("hpc-smoke workers=%d participated=%d chunks=%d cycles=%ld vector_switches=%d vector_mixed_switches=%d result=ok\n",
+  printf("hpc-smoke workers=%d participated=%d chunks=%d cycles=%ld "
+         "vector_switches=%d vector_mixed_switches=%d result=ok\n",
          HPC_SMOKE_WORKERS, (int)g_hpc_smoke_state.participating_workers,
-         (int)g_hpc_smoke_state.chunks_completed, (long)(cycle_end - cycle_begin),
-         (int)stats.vector_switches, (int)stats.vector_mixed_switches);
+         (int)g_hpc_smoke_state.chunks_completed,
+         (long)(cycle_end - cycle_begin), (int)stats.vector_switches,
+         (int)stats.vector_mixed_switches);
 
-  if (hpc_bench_run_series(&g_hpc_vecadd_scalar_series, hpc_bench_prepare_vecadd,
-                           hpc_bench_run_vecadd_scalar, hpc_bench_no_validate,
-                           NULL) != 0) {
+  if (hpc_bench_run_series(
+          &g_hpc_vecadd_scalar_series, hpc_bench_prepare_vecadd,
+          hpc_bench_run_vecadd_scalar, hpc_bench_no_validate, NULL) != 0) {
     return -1;
   }
   g_hpc_vecadd_scalar_cycles = g_hpc_vecadd_scalar_series.median.cycles;
   stats = g_hpc_vecadd_scalar_series.median.stats;
   user_emit_bench_samples_line("vecadd", "scalar", &g_hpc_vecadd_scalar_series);
-  hpc_emit_kernel_result("vecadd", "scalar", g_hpc_vecadd_scalar_cycles, &stats);
+  hpc_emit_kernel_result("vecadd", "scalar", g_hpc_vecadd_scalar_cycles,
+                         &stats);
 
   if (hpc_bench_run_series(&g_hpc_vecadd_rvv_series, hpc_bench_no_prepare,
                            hpc_bench_run_vecadd_rvv,
@@ -693,8 +697,8 @@ static int hpc_service_run_once(void) {
   user_emit_bench_samples_line("vecadd", "rvv", &g_hpc_vecadd_rvv_series);
   hpc_emit_kernel_result("vecadd", "rvv", g_hpc_vecadd_rvv_cycles, &stats);
 
-  if (hpc_bench_run_series(&g_hpc_vecadd_parallel_series,
-                           hpc_bench_no_prepare, hpc_bench_run_vecadd_parallel,
+  if (hpc_bench_run_series(&g_hpc_vecadd_parallel_series, hpc_bench_no_prepare,
+                           hpc_bench_run_vecadd_parallel,
                            hpc_bench_validate_vecadd_parallel, NULL) != 0) {
     return -1;
   }
@@ -702,12 +706,11 @@ static int hpc_service_run_once(void) {
   stats = g_hpc_vecadd_parallel_series.median.stats;
   user_emit_bench_samples_line("vecadd", "parallel-rvv",
                                &g_hpc_vecadd_parallel_series);
-  hpc_emit_kernel_result("vecadd", "parallel-rvv",
-                         g_hpc_vecadd_parallel_cycles, &stats);
-  user_emit_bench_summary_line("vecadd", HPC_VECADD_LENGTH,
-                               g_hpc_vecadd_scalar_cycles,
-                               g_hpc_vecadd_rvv_cycles,
-                               g_hpc_vecadd_parallel_cycles);
+  hpc_emit_kernel_result("vecadd", "parallel-rvv", g_hpc_vecadd_parallel_cycles,
+                         &stats);
+  user_emit_bench_summary_line(
+      "vecadd", HPC_VECADD_LENGTH, g_hpc_vecadd_scalar_cycles,
+      g_hpc_vecadd_rvv_cycles, g_hpc_vecadd_parallel_cycles);
 
   if (hpc_bench_run_series(&g_hpc_saxpy_scalar_series, hpc_bench_prepare_saxpy,
                            hpc_bench_run_saxpy_scalar, hpc_bench_no_validate,
@@ -729,8 +732,8 @@ static int hpc_service_run_once(void) {
   user_emit_bench_samples_line("saxpy", "rvv", &g_hpc_saxpy_rvv_series);
   hpc_emit_kernel_result("saxpy", "rvv", g_hpc_saxpy_rvv_cycles, &stats);
 
-  if (hpc_bench_run_series(&g_hpc_saxpy_parallel_series,
-                           hpc_bench_no_prepare, hpc_bench_run_saxpy_parallel,
+  if (hpc_bench_run_series(&g_hpc_saxpy_parallel_series, hpc_bench_no_prepare,
+                           hpc_bench_run_saxpy_parallel,
                            hpc_bench_validate_saxpy_parallel, NULL) != 0) {
     return -1;
   }
@@ -738,17 +741,15 @@ static int hpc_service_run_once(void) {
   stats = g_hpc_saxpy_parallel_series.median.stats;
   user_emit_bench_samples_line("saxpy", "parallel-rvv",
                                &g_hpc_saxpy_parallel_series);
-  hpc_emit_kernel_result("saxpy", "parallel-rvv",
-                         g_hpc_saxpy_parallel_cycles, &stats);
-  user_emit_bench_summary_line("saxpy", HPC_SAXPY_LENGTH,
-                               g_hpc_saxpy_scalar_cycles,
-                               g_hpc_saxpy_rvv_cycles,
-                               g_hpc_saxpy_parallel_cycles);
+  hpc_emit_kernel_result("saxpy", "parallel-rvv", g_hpc_saxpy_parallel_cycles,
+                         &stats);
+  user_emit_bench_summary_line(
+      "saxpy", HPC_SAXPY_LENGTH, g_hpc_saxpy_scalar_cycles,
+      g_hpc_saxpy_rvv_cycles, g_hpc_saxpy_parallel_cycles);
 
-  if (hpc_bench_run_series(&g_hpc_stencil_scalar_series,
-                           hpc_bench_prepare_stencil,
-                           hpc_bench_run_stencil_scalar,
-                           hpc_bench_no_validate, NULL) != 0) {
+  if (hpc_bench_run_series(
+          &g_hpc_stencil_scalar_series, hpc_bench_prepare_stencil,
+          hpc_bench_run_stencil_scalar, hpc_bench_no_validate, NULL) != 0) {
     return -1;
   }
   g_hpc_stencil_scalar_cycles = g_hpc_stencil_scalar_series.median.cycles;
@@ -768,8 +769,8 @@ static int hpc_service_run_once(void) {
   user_emit_bench_samples_line("stencil", "rvv", &g_hpc_stencil_rvv_series);
   hpc_emit_kernel_result("stencil", "rvv", g_hpc_stencil_rvv_cycles, &stats);
 
-  if (hpc_bench_run_series(&g_hpc_stencil_parallel_series,
-                           hpc_bench_no_prepare, hpc_bench_run_stencil_parallel,
+  if (hpc_bench_run_series(&g_hpc_stencil_parallel_series, hpc_bench_no_prepare,
+                           hpc_bench_run_stencil_parallel,
                            hpc_bench_validate_stencil_parallel, NULL) != 0) {
     return -1;
   }
@@ -779,10 +780,9 @@ static int hpc_service_run_once(void) {
                                &g_hpc_stencil_parallel_series);
   hpc_emit_kernel_result("stencil", "parallel-rvv",
                          g_hpc_stencil_parallel_cycles, &stats);
-  user_emit_bench_summary_line("stencil", HPC_STENCIL_LENGTH,
-                               g_hpc_stencil_scalar_cycles,
-                               g_hpc_stencil_rvv_cycles,
-                               g_hpc_stencil_parallel_cycles);
+  user_emit_bench_summary_line(
+      "stencil", HPC_STENCIL_LENGTH, g_hpc_stencil_scalar_cycles,
+      g_hpc_stencil_rvv_cycles, g_hpc_stencil_parallel_cycles);
 
   if (hpc_bench_run_series(&g_hpc_dot_scalar_series, hpc_bench_prepare_dot,
                            hpc_bench_run_dot_scalar, hpc_bench_no_validate,
@@ -816,19 +816,16 @@ static int hpc_service_run_once(void) {
   hpc_emit_kernel_result("dot", "parallel-rvv", g_hpc_dot_parallel_cycles,
                          &stats);
   user_emit_bench_summary_line("dot", HPC_DOT_LENGTH, g_hpc_dot_scalar_cycles,
-                               g_hpc_dot_rvv_cycles,
-                               g_hpc_dot_parallel_cycles);
+                               g_hpc_dot_rvv_cycles, g_hpc_dot_parallel_cycles);
 
-  if (hpc_bench_run_series(&g_hpc_matvec_scalar_series,
-                           hpc_bench_prepare_matvec,
-                           hpc_bench_run_matvec_scalar,
-                           hpc_bench_no_validate, NULL) != 0) {
+  if (hpc_bench_run_series(
+          &g_hpc_matvec_scalar_series, hpc_bench_prepare_matvec,
+          hpc_bench_run_matvec_scalar, hpc_bench_no_validate, NULL) != 0) {
     return -1;
   }
   g_hpc_matvec_scalar_cycles = g_hpc_matvec_scalar_series.median.cycles;
   stats = g_hpc_matvec_scalar_series.median.stats;
-  user_emit_bench_samples_line("matvec", "scalar",
-                               &g_hpc_matvec_scalar_series);
+  user_emit_bench_samples_line("matvec", "scalar", &g_hpc_matvec_scalar_series);
   hpc_emit_kernel_result("matvec", "scalar", g_hpc_matvec_scalar_cycles,
                          &stats);
 
@@ -842,8 +839,8 @@ static int hpc_service_run_once(void) {
   user_emit_bench_samples_line("matvec", "rvv", &g_hpc_matvec_rvv_series);
   hpc_emit_kernel_result("matvec", "rvv", g_hpc_matvec_rvv_cycles, &stats);
 
-  if (hpc_bench_run_series(&g_hpc_matvec_parallel_series,
-                           hpc_bench_no_prepare, hpc_bench_run_matvec_parallel,
+  if (hpc_bench_run_series(&g_hpc_matvec_parallel_series, hpc_bench_no_prepare,
+                           hpc_bench_run_matvec_parallel,
                            hpc_bench_validate_matvec_parallel, NULL) != 0) {
     return -1;
   }
@@ -851,12 +848,11 @@ static int hpc_service_run_once(void) {
   stats = g_hpc_matvec_parallel_series.median.stats;
   user_emit_bench_samples_line("matvec", "parallel-rvv",
                                &g_hpc_matvec_parallel_series);
-  hpc_emit_kernel_result("matvec", "parallel-rvv",
-                         g_hpc_matvec_parallel_cycles, &stats);
-  user_emit_bench_summary_line("matvec", HPC_MATVEC_ROWS,
-                               g_hpc_matvec_scalar_cycles,
-                               g_hpc_matvec_rvv_cycles,
-                               g_hpc_matvec_parallel_cycles);
+  hpc_emit_kernel_result("matvec", "parallel-rvv", g_hpc_matvec_parallel_cycles,
+                         &stats);
+  user_emit_bench_summary_line(
+      "matvec", HPC_MATVEC_ROWS, g_hpc_matvec_scalar_cycles,
+      g_hpc_matvec_rvv_cycles, g_hpc_matvec_parallel_cycles);
 
   user_emit_benchmark_table_line("vecadd", g_hpc_vecadd_scalar_cycles,
                                  g_hpc_vecadd_rvv_cycles,
@@ -876,42 +872,114 @@ static int hpc_service_run_once(void) {
   return 0;
 }
 
-static void task_hpc_worker_0(void) { hpc_worker_loop(0); }
-static void task_hpc_worker_1(void) { hpc_worker_loop(1); }
-static void task_hpc_worker_2(void) { hpc_worker_loop(2); }
-static void task_hpc_worker_3(void) { hpc_worker_loop(3); }
-static void task_hpc_worker_4(void) { hpc_worker_loop(4); }
-static void task_hpc_worker_5(void) { hpc_worker_loop(5); }
-static void task_hpc_worker_6(void) { hpc_worker_loop(6); }
-static void task_hpc_worker_7(void) { hpc_worker_loop(7); }
+static void task_hpc_worker_0(void) {
+  hpc_worker_loop(0);
+}
+static void task_hpc_worker_1(void) {
+  hpc_worker_loop(1);
+}
+static void task_hpc_worker_2(void) {
+  hpc_worker_loop(2);
+}
+static void task_hpc_worker_3(void) {
+  hpc_worker_loop(3);
+}
+static void task_hpc_worker_4(void) {
+  hpc_worker_loop(4);
+}
+static void task_hpc_worker_5(void) {
+  hpc_worker_loop(5);
+}
+static void task_hpc_worker_6(void) {
+  hpc_worker_loop(6);
+}
+static void task_hpc_worker_7(void) {
+  hpc_worker_loop(7);
+}
+
+__attribute__((noinline)) static int hpc_spawn_worker_for_index(int index) {
+  if (index == 0) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_hpc_worker_0, HPC_WORKER_PRIORITY,
+        TASK_FLAG_COMPUTE_BOUND | TASK_FLAG_VECTOR);
+  }
+  if (index == 1) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_hpc_worker_1, HPC_WORKER_PRIORITY,
+        TASK_FLAG_COMPUTE_BOUND | TASK_FLAG_VECTOR);
+  }
+  if (index == 2) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_hpc_worker_2, HPC_WORKER_PRIORITY,
+        TASK_FLAG_COMPUTE_BOUND | TASK_FLAG_VECTOR);
+  }
+  if (index == 3) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_hpc_worker_3, HPC_WORKER_PRIORITY,
+        TASK_FLAG_COMPUTE_BOUND | TASK_FLAG_VECTOR);
+  }
+  if (index == 4) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_hpc_worker_4, HPC_WORKER_PRIORITY,
+        TASK_FLAG_COMPUTE_BOUND | TASK_FLAG_VECTOR);
+  }
+  if (index == 5) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_hpc_worker_5, HPC_WORKER_PRIORITY,
+        TASK_FLAG_COMPUTE_BOUND | TASK_FLAG_VECTOR);
+  }
+  if (index == 6) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_hpc_worker_6, HPC_WORKER_PRIORITY,
+        TASK_FLAG_COMPUTE_BOUND | TASK_FLAG_VECTOR);
+  }
+  if (index == 7) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_hpc_worker_7, HPC_WORKER_PRIORITY,
+        TASK_FLAG_COMPUTE_BOUND | TASK_FLAG_VECTOR);
+  }
+
+  return -1;
+}
+
+static void hpc_reap_workers(void) {
+  for (int i = 0; i < HPC_SMOKE_WORKERS; i++) {
+    if (g_hpc_worker_pids[i] > 0) {
+      int status = 0;
+
+      (void)waitpid(g_hpc_worker_pids[i], &status);
+      g_hpc_worker_pids[i] = 0;
+    }
+  }
+}
 
 int hpc_service_run(void) {
-  static task_entry_t const worker_entries[] = {
-      task_hpc_worker_0, task_hpc_worker_1, task_hpc_worker_2, task_hpc_worker_3,
-      task_hpc_worker_4, task_hpc_worker_5, task_hpc_worker_6, task_hpc_worker_7,
-  };
-
   hpc_runtime_reset();
   if (hpc_runtime_set_worker_count(HPC_SMOKE_WORKERS) != 0) {
     return -1;
   }
   for (int i = 0; i < HPC_SMOKE_WORKERS; i++) {
-    USER_RUNTIME_CREATE_TASK_OR_PANIC(worker_entries[i], HPC_WORKER_PRIORITY,
-                                      TASK_FLAG_COMPUTE_BOUND |
-                                          TASK_FLAG_VECTOR);
+    g_hpc_worker_pids[i] = hpc_spawn_worker_for_index(i);
+    if (g_hpc_worker_pids[i] < 0) {
+      return -1;
+    }
   }
   if (hpc_service_run_once() != 0) {
     hpc_runtime_request_shutdown();
     (void)hpc_runtime_wait_until_stopped();
+    hpc_reap_workers();
     return -1;
   }
   hpc_runtime_request_shutdown();
   (void)hpc_runtime_wait_until_stopped();
+  hpc_reap_workers();
   return 0;
 }
 
 #else
 
-int hpc_service_run(void) { return -1; }
+int hpc_service_run(void) {
+  return -1;
+}
 
 #endif

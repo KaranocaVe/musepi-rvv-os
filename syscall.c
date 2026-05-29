@@ -5,6 +5,14 @@
 #define SYS_WRITE_MAX 1024U
 #define SYS_READ_MAX 1024U
 
+enum console_edit_op {
+  CONSOLE_EDIT_BEGIN = 1,
+  CONSOLE_EDIT_UPDATE = 2,
+  CONSOLE_EDIT_COMMIT = 3,
+  CONSOLE_EDIT_ABORT = 4,
+  CONSOLE_EDIT_CLEAR_SCREEN = 5,
+};
+
 // 将当前 hart id 写入用户提供的指针，成功返回 0。
 static int sys_gethid(unsigned int *ptr_hid) {
   if (ptr_hid == NULL) {
@@ -15,9 +23,13 @@ static int sys_gethid(unsigned int *ptr_hid) {
   return 0;
 }
 
-static int sys_getpid(void) { return proc_current_pid(); }
+static int sys_getpid(void) {
+  return proc_current_pid();
+}
 
-static int sys_getppid(void) { return proc_current_ppid(); }
+static int sys_getppid(void) {
+  return proc_current_ppid();
+}
 
 // 将用户缓冲区内容写到目标 fd。
 static int sys_write(int fd, const char *buf, uint32_t count) {
@@ -55,7 +67,9 @@ static int sys_stats_reset(void) {
   return 0;
 }
 
-static int sys_stats_dump(void) { return sched_dump_stats(); }
+static int sys_stats_dump(void) {
+  return sched_dump_stats();
+}
 
 static int sys_sched_set_policy(int policy) {
   if (policy != (int)SCHED_POLICY_BASELINE &&
@@ -66,7 +80,9 @@ static int sys_sched_set_policy(int policy) {
   return sched_set_policy((enum sched_policy)policy);
 }
 
-static int sys_sched_get_policy(void) { return (int)sched_get_policy(); }
+static int sys_sched_get_policy(void) {
+  return (int)sched_get_policy();
+}
 
 static int sys_sched_get_stats(struct hpc_stats *stats) {
   struct scheduler_stats kernel_stats;
@@ -127,7 +143,9 @@ static int sys_open(const char *path, int flags) {
   return proc_fd_open(path, flags);
 }
 
-static int sys_close(int fd) { return proc_fd_close(fd); }
+static int sys_close(int fd) {
+  return proc_fd_close(fd);
+}
 
 static int sys_lseek(int fd, int offset, int whence) {
   return proc_fd_lseek(fd, offset, whence);
@@ -159,9 +177,13 @@ static int sys_unlink(const char *path) {
   return memfs_unlink_at(cwd, path);
 }
 
-static int sys_chdir(const char *path) { return proc_chdir(path); }
+static int sys_chdir(const char *path) {
+  return proc_chdir(path);
+}
 
-static int sys_getcwd(char *buf, uint32_t cap) { return proc_getcwd(buf, cap); }
+static int sys_getcwd(char *buf, uint32_t cap) {
+  return proc_getcwd(buf, cap);
+}
 
 static int sys_readdir(int fd, struct dirent *out) {
   return proc_fd_readdir(fd, out);
@@ -184,10 +206,9 @@ static int sys_spawn(const char *prog, int argc, const char *const argv[]) {
   return user_spawn_program(prog, argc, argv);
 }
 
-static int sys_spawn_self_image_offset(reg_t entry_offset, const char *name,
+static int sys_spawn_self_image_offset(long entry_offset, const char *name,
                                        uint32_t priority, uint32_t flags,
-                                       int argc,
-                                       const char *const argv[]) {
+                                       int argc, const char *const argv[]) {
   int parent_pid = proc_current_pid();
 
   return proc_spawn_shared_current_image_offset(entry_offset, name, priority,
@@ -199,15 +220,21 @@ static int sys_exit(int status) {
   return 0;
 }
 
-static int sys_waitpid(int pid, int *status) { return proc_waitpid(pid, status); }
+static int sys_waitpid(int pid, int *status) {
+  return proc_waitpid(pid, status);
+}
 
-static int sys_kill(int pid) { return proc_kill(pid); }
+static int sys_kill(int pid) {
+  return proc_kill(pid);
+}
 
 static int sys_ps(struct proc_info *buf, int max_count) {
   return proc_list(buf, max_count);
 }
 
-static int sys_proc_argc(void) { return proc_current_argc(); }
+static int sys_proc_argc(void) {
+  return proc_current_argc();
+}
 
 static int sys_proc_getarg(int index, char *buf, uint32_t cap) {
   return proc_current_getarg(index, buf, cap);
@@ -218,11 +245,43 @@ static int sys_prof_reset(void) {
   return 0;
 }
 
-static int sys_prof_dump(int verbose_trace) { return prof_dump(verbose_trace); }
+static int sys_prof_dump(int verbose_trace) {
+  return prof_dump(verbose_trace);
+}
 
 static int sys_yield(void) {
   task_yield();
   return 0;
+}
+
+static int sys_console_edit(int op, const char *buf, uint32_t len) {
+  switch (op) {
+  case CONSOLE_EDIT_BEGIN:
+    console_edit_begin(buf != NULL ? buf : "");
+    return 0;
+  case CONSOLE_EDIT_UPDATE:
+    console_edit_update(buf, len);
+    return 0;
+  case CONSOLE_EDIT_COMMIT:
+    console_edit_commit();
+    return 0;
+  case CONSOLE_EDIT_ABORT:
+    console_edit_abort();
+    return 0;
+  case CONSOLE_EDIT_CLEAR_SCREEN:
+    console_edit_clear_screen();
+    return 0;
+  default:
+    return -1;
+  }
+}
+
+static int sys_wait_u32(volatile uint32_t *addr, uint32_t expected) {
+  return proc_wait_u32(addr, expected);
+}
+
+static int sys_wake_u32(volatile uint32_t *addr, int max_count) {
+  return proc_wake_u32(addr, max_count);
 }
 
 // 根据保存在上下文中的系统调用号分发，并把返回值写回 a0。
@@ -270,8 +329,8 @@ void do_syscall(struct context *cxt) {
     cxt->a0 = (reg_t)sys_sched_get_policy();
     break;
   case SYS_sched_get_task_stats:
-    cxt->a0 = (reg_t)sys_sched_get_task_stats(
-        (int)cxt->a0, (struct hpc_task_stats *)cxt->a1);
+    cxt->a0 = (reg_t)sys_sched_get_task_stats((int)cxt->a0,
+                                              (struct hpc_task_stats *)cxt->a1);
     break;
   case SYS_open:
     cxt->a0 = (reg_t)sys_open((const char *)cxt->a0, (int)cxt->a1);
@@ -301,9 +360,8 @@ void do_syscall(struct context *cxt) {
     cxt->a0 = (reg_t)sys_stat((const char *)cxt->a0, (struct stat *)cxt->a1);
     break;
   case SYS_spawn:
-    cxt->a0 =
-        (reg_t)sys_spawn((const char *)cxt->a0, (int)cxt->a1,
-                         (const char *const *)cxt->a2);
+    cxt->a0 = (reg_t)sys_spawn((const char *)cxt->a0, (int)cxt->a1,
+                               (const char *const *)cxt->a2);
     break;
   case SYS_spawn_self_image_offset:
     cxt->a0 = (reg_t)sys_spawn_self_image_offset(
@@ -326,8 +384,8 @@ void do_syscall(struct context *cxt) {
     cxt->a0 = (reg_t)sys_proc_argc();
     break;
   case SYS_proc_getarg:
-    cxt->a0 =
-        (reg_t)sys_proc_getarg((int)cxt->a0, (char *)cxt->a1, (uint32_t)cxt->a2);
+    cxt->a0 = (reg_t)sys_proc_getarg((int)cxt->a0, (char *)cxt->a1,
+                                     (uint32_t)cxt->a2);
     break;
   case SYS_prof_reset:
     cxt->a0 = (reg_t)sys_prof_reset();
@@ -337,6 +395,17 @@ void do_syscall(struct context *cxt) {
     break;
   case SYS_yield:
     cxt->a0 = (reg_t)sys_yield();
+    break;
+  case SYS_console_edit:
+    cxt->a0 = (reg_t)sys_console_edit((int)cxt->a0, (const char *)cxt->a1,
+                                      (uint32_t)cxt->a2);
+    break;
+  case SYS_wait_u32:
+    cxt->a0 =
+        (reg_t)sys_wait_u32((volatile uint32_t *)cxt->a0, (uint32_t)cxt->a1);
+    break;
+  case SYS_wake_u32:
+    cxt->a0 = (reg_t)sys_wake_u32((volatile uint32_t *)cxt->a0, (int)cxt->a1);
     break;
   default:
     kprintf("Unknown syscall no: %d\n", (int)syscall_num);

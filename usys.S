@@ -227,4 +227,25 @@ prof_dump_user:
 	ecall
 	ret
 
+	.globl console_edit
+	.balign 4
+console_edit:
+	li	a7, SYS_console_edit
+	ecall
+	ret
+
+	.globl wait_u32
+	.balign 4
+wait_u32:
+	li	a7, SYS_wait_u32
+	ecall
+	ret
+
+	.globl wake_u32
+	.balign 4
+wake_u32:
+	li	a7, SYS_wake_u32
+	ecall
+	ret
+
 	.end

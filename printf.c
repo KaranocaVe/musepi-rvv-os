@@ -24,7 +24,7 @@ static int uart_vprintf(const char *fmt, va_list args) {
   vsnprintf(print_buffer, (size_t)size + 1, fmt, print_args);
   va_end(print_args);
 
-  uart_puts_raw(print_buffer);
+  (void)console_write_locked(print_buffer, (uint32_t)size);
   console_release();
   return size;
 }

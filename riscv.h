@@ -59,7 +59,9 @@ static inline void w_sstatus(reg_t x) {
 }
 
 // 写入监督态地址转换和保护寄存器 satp。
-static inline void w_satp(reg_t x) { asm volatile("csrw satp, %0" : : "r"(x)); }
+static inline void w_satp(reg_t x) {
+  asm volatile("csrw satp, %0" : : "r"(x));
+}
 
 // 读取监督态异常返回地址 sepc。
 static inline reg_t r_sepc(void) {
@@ -70,7 +72,9 @@ static inline reg_t r_sepc(void) {
 }
 
 // 写入监督态异常返回地址 sepc。
-static inline void w_sepc(reg_t x) { asm volatile("csrw sepc, %0" : : "r"(x)); }
+static inline void w_sepc(reg_t x) {
+  asm volatile("csrw sepc, %0" : : "r"(x));
+}
 
 // 写入监督态 scratch 寄存器 sscratch。
 static inline void w_sscratch(reg_t x) {
@@ -91,7 +95,9 @@ static inline reg_t r_sie(void) {
 }
 
 // 写入监督态中断使能寄存器 sie。
-static inline void w_sie(reg_t x) { asm volatile("csrw sie, %0" : : "r"(x)); }
+static inline void w_sie(reg_t x) {
+  asm volatile("csrw sie, %0" : : "r"(x));
+}
 
 // 读取监督态陷入原因寄存器 scause。
 static inline reg_t r_scause(void) {
@@ -118,7 +124,9 @@ static inline reg_t r_sip(void) {
 }
 
 // 写入监督态待处理中断寄存器 sip。
-static inline void w_sip(reg_t x) { asm volatile("csrw sip, %0" : : "r"(x)); }
+static inline void w_sip(reg_t x) {
+  asm volatile("csrw sip, %0" : : "r"(x));
+}
 
 // 读取 time 计数器。
 static inline uint64_t r_time64(void) {
@@ -166,6 +174,8 @@ static inline struct sbiret sbi_ecall(long ext, long fid, long arg0, long arg1,
 
 #define SBI_EXT_TIME 0x54494d45L
 #define SBI_EXT_TIME_SET_TIMER 0L
+#define SBI_EXT_IPI 0x735049L
+#define SBI_EXT_IPI_SEND_IPI 0L
 #define SBI_EXT_HSM 0x48534dL
 #define SBI_EXT_HSM_HART_START 0L
 #define SBI_EXT_PMU 0x504D55L
@@ -206,6 +216,12 @@ static inline uint64_t sbi_pmu_event_hw_cache(unsigned long cache_id,
 static inline struct sbiret sbi_set_timer(uint64_t stime_value) {
   return sbi_ecall(SBI_EXT_TIME, SBI_EXT_TIME_SET_TIMER, (long)stime_value, 0,
                    0, 0, 0, 0);
+}
+
+static inline struct sbiret sbi_send_ipi(unsigned long hart_mask,
+                                         unsigned long hart_base) {
+  return sbi_ecall(SBI_EXT_IPI, SBI_EXT_IPI_SEND_IPI, (long)hart_mask,
+                   (long)hart_base, 0, 0, 0, 0);
 }
 
 static inline struct sbiret sbi_hart_start(uint64_t hartid, uint64_t start_addr,

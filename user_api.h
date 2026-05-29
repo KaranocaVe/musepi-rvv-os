@@ -3,8 +3,8 @@
 
 #include <stdnoreturn.h>
 
-#include "types.h"
 #include "os.h"
+#include "types.h"
 
 struct hpc_stats {
   uint32_t total_switches;
@@ -59,7 +59,7 @@ extern int getcwd(char *buf, unsigned int cap);
 extern int readdir(int fd, struct dirent *out);
 extern int stat(const char *path, struct stat *out);
 extern int spawn(const char *prog, int argc, const char *const argv[]);
-extern int spawn_self_image_offset(reg_t entry_offset, const char *name,
+extern int spawn_self_image_offset(long entry_offset, const char *name,
                                    unsigned int priority, unsigned int flags,
                                    int argc, const char *const argv[]);
 extern noreturn void proc_exit(int status);
@@ -70,6 +70,8 @@ extern int proc_argc(void);
 extern int proc_getarg(int index, char *buf, unsigned int cap);
 extern int yield(void);
 extern uint64_t getcycle(void);
+extern int wait_u32(volatile uint32_t *addr, uint32_t expected);
+extern int wake_u32(volatile uint32_t *addr, int max_count);
 extern int stats_reset(void);
 extern int stats_dump(void);
 extern int hpc_set_policy(int policy);
@@ -90,8 +92,7 @@ extern void hpc_runtime_reset(void);
 extern void hpc_runtime_request_shutdown(void);
 extern void hpc_worker_loop(int worker_id);
 extern int hpc_bench_run_series(struct bench_series_result *series,
-                                hpc_bench_hook_t prepare,
-                                hpc_bench_hook_t run,
+                                hpc_bench_hook_t prepare, hpc_bench_hook_t run,
                                 hpc_bench_hook_t validate, void *arg);
 extern int hpc_speedup_milli(uint64_t baseline_cycles,
                              uint64_t candidate_cycles);
@@ -100,12 +101,11 @@ extern void user_emit_kv_int(const char *key, int value);
 extern void user_emit_kv_u64(const char *key, uint64_t value);
 extern void user_emit_benchmark_contract_line(
     const char *kernel, const char *variant, uint64_t cycles,
-    uint32_t context_switches, uint32_t vector_saves,
-    uint32_t vector_restores, uint64_t scheduler_cycles,
-    const char *result);
-extern void user_emit_bench_samples_line(
-    const char *kernel, const char *variant,
-    const struct bench_series_result *series);
+    uint32_t context_switches, uint32_t vector_saves, uint32_t vector_restores,
+    uint64_t scheduler_cycles, const char *result);
+extern void
+user_emit_bench_samples_line(const char *kernel, const char *variant,
+                             const struct bench_series_result *series);
 extern void user_emit_bench_summary_line(const char *kernel, int length,
                                          uint64_t scalar_cycles,
                                          uint64_t rvv_cycles,
@@ -120,6 +120,7 @@ extern void user_emit_stats_contract_probe(const char *label);
 extern int printf(const char *fmt, ...);
 extern int scanf(const char *fmt, ...);
 extern int puts(const char *s);
-extern int read_line(char *buf, unsigned int cap);
+extern int read_line(const char *prompt, char *buf, unsigned int cap);
+extern int console_edit(int op, const char *buf, unsigned int len);
 
 #endif // __USER_API_H__

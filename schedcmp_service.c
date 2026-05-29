@@ -22,7 +22,7 @@ struct sched_compare_phase_result {
 };
 
 struct sched_compare_task_state {
-  const char *name;
+  char name[16];
   int fill_value;
 };
 
@@ -31,22 +31,26 @@ static struct sched_compare_task_state g_sched_compare_tasks[] = {
     {"CMP-RVV-D", 19}, {"CMP-RVV-E", 23}, {"CMP-RVV-F", 29},
     {"CMP-RVV-G", 31}, {"CMP-RVV-H", 37}, {"CMP-RVV-I", 41},
 };
+static int g_sched_compare_vector_pids[SCHED_COMPARE_VECTOR_TASKS];
+static int g_sched_compare_scalar_pids[SCHED_COMPARE_SCALAR_TASKS];
 
 static const char *sched_compare_policy_name(enum sched_policy policy) {
   return policy == SCHED_POLICY_VECTOR_AWARE ? "vector-aware" : "baseline";
 }
 
-static void sched_compare_emit_phase_result(
-    const char *policy_name, uint64_t cycles, const struct hpc_stats *stats,
-    uint32_t failures) {
-  const char *name =
-      (policy_name == NULL) ? "unknown-policy" : policy_name;
+static void sched_compare_emit_phase_result(const char *policy_name,
+                                            uint64_t cycles,
+                                            const struct hpc_stats *stats,
+                                            uint32_t failures) {
+  const char *name = (policy_name == NULL) ? "unknown-policy" : policy_name;
 
   if (stats == NULL) {
     return;
   }
 
-  printf("sched-compare-phase policy=%s cycles=%ld vector_switches=%d vector_mixed_switches=%d vector_affinity_hits=%d context_switches=%d scheduler_cycles=%ld failures=%d result=%s\n",
+  printf("sched-compare-phase policy=%s cycles=%ld vector_switches=%d "
+         "vector_mixed_switches=%d vector_affinity_hits=%d context_switches=%d "
+         "scheduler_cycles=%ld failures=%d result=%s\n",
          name, (long)cycles, (int)stats->vector_switches,
          (int)stats->vector_mixed_switches, (int)stats->vector_affinity_hits,
          (int)stats->total_context_switches, (long)stats->scheduler_cycles,
@@ -65,7 +69,10 @@ static void sched_compare_emit_summary(
     return;
   }
 
-  printf("sched-compare-summary baseline_mixed=%d vector_aware_mixed=%d baseline_switches=%d vector_aware_switches=%d baseline_affinity_hits=%d vector_aware_affinity_hits=%d baseline_sched_cycles=%ld vector_aware_sched_cycles=%ld result=ok\n",
+  printf("sched-compare-summary baseline_mixed=%d vector_aware_mixed=%d "
+         "baseline_switches=%d vector_aware_switches=%d "
+         "baseline_affinity_hits=%d vector_aware_affinity_hits=%d "
+         "baseline_sched_cycles=%ld vector_aware_sched_cycles=%ld result=ok\n",
          (int)baseline->stats.vector_mixed_switches,
          (int)vector_aware->stats.vector_mixed_switches,
          (int)baseline->stats.vector_switches,
@@ -94,8 +101,8 @@ static void capture_sched_compare_task_stats_or_fail(
   result->task_count = count;
 }
 
-static void emit_sched_compare_task_stats(
-    const struct sched_compare_phase_result *result) {
+static void
+emit_sched_compare_task_stats(const struct sched_compare_phase_result *result) {
   if (result == NULL) {
     return;
   }
@@ -131,10 +138,11 @@ static void sched_compare_vector_task(struct sched_compare_task_state *state) {
         }
       }
       if (failed) {
-        printf("sched-compare-check task=%s generation=%d policy=%s result=fail\n",
-               state->name, generation,
-               sched_compare_policy_name(
-                   (enum sched_policy)schedcmp_runtime_policy()));
+        printf(
+            "sched-compare-check task=%s generation=%d policy=%s result=fail\n",
+            state->name, generation,
+            sched_compare_policy_name(
+                (enum sched_policy)schedcmp_runtime_policy()));
       }
       (void)schedcmp_runtime_complete(generation, failed);
     }
@@ -173,6 +181,63 @@ static void task_sched_compare_rvv_i(void) {
   sched_compare_vector_task(&g_sched_compare_tasks[8]);
 }
 
+__attribute__((noinline)) static int
+sched_compare_spawn_vector_task_for_index(int index) {
+  if (index == 0) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_sched_compare_rvv_a, RVV_TEST_PRIORITY, TASK_FLAG_VECTOR);
+  }
+  if (index == 1) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_sched_compare_rvv_b, RVV_TEST_PRIORITY, TASK_FLAG_VECTOR);
+  }
+  if (index == 2) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_sched_compare_rvv_c, RVV_TEST_PRIORITY, TASK_FLAG_VECTOR);
+  }
+  if (index == 3) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_sched_compare_rvv_d, RVV_TEST_PRIORITY, TASK_FLAG_VECTOR);
+  }
+  if (index == 4) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_sched_compare_rvv_e, RVV_TEST_PRIORITY, TASK_FLAG_VECTOR);
+  }
+  if (index == 5) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_sched_compare_rvv_f, RVV_TEST_PRIORITY, TASK_FLAG_VECTOR);
+  }
+  if (index == 6) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_sched_compare_rvv_g, RVV_TEST_PRIORITY, TASK_FLAG_VECTOR);
+  }
+  if (index == 7) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_sched_compare_rvv_h, RVV_TEST_PRIORITY, TASK_FLAG_VECTOR);
+  }
+  if (index == 8) {
+    return USER_RUNTIME_CREATE_TASK_OR_PANIC(
+        task_sched_compare_rvv_i, RVV_TEST_PRIORITY, TASK_FLAG_VECTOR);
+  }
+
+  return -1;
+}
+
+static void sched_compare_reap_worker_set(int *pids, int count) {
+  if (pids == NULL || count <= 0) {
+    return;
+  }
+
+  for (int i = 0; i < count; i++) {
+    if (pids[i] > 0) {
+      int status = 0;
+
+      (void)waitpid(pids[i], &status);
+      pids[i] = 0;
+    }
+  }
+}
+
 static void task_sched_compare_scalar_l1(void) {
   schedcmp_runtime_note_task_started();
   while (!schedcmp_runtime_is_shutdown()) {
@@ -201,33 +266,26 @@ static void task_sched_compare_scalar_l4(void) {
 }
 
 int sched_compare_service_run(void) {
-  static const enum sched_policy phases[SCHED_COMPARE_PHASES] = {
-      SCHED_POLICY_BASELINE,
-      SCHED_POLICY_VECTOR_AWARE,
-  };
-  static task_entry_t const compare_rvv_entries[] = {
-      task_sched_compare_rvv_a, task_sched_compare_rvv_b,
-      task_sched_compare_rvv_c, task_sched_compare_rvv_d,
-      task_sched_compare_rvv_e, task_sched_compare_rvv_f,
-      task_sched_compare_rvv_g, task_sched_compare_rvv_h,
-      task_sched_compare_rvv_i,
-  };
   struct sched_compare_phase_result phase_results[SCHED_COMPARE_PHASES];
 
   schedcmp_runtime_reset();
   for (int i = 0; i < SCHED_COMPARE_VECTOR_TASKS; i++) {
-    USER_RUNTIME_CREATE_TASK_OR_PANIC(compare_rvv_entries[i], RVV_TEST_PRIORITY,
-                                      TASK_FLAG_VECTOR);
+    g_sched_compare_vector_pids[i] =
+        sched_compare_spawn_vector_task_for_index(i);
+    if (g_sched_compare_vector_pids[i] < 0) {
+      return -1;
+    }
   }
-  USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_scalar_l1,
-                                    RVV_TEST_PRIORITY, 0U);
-  USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_scalar_l2,
-                                    RVV_TEST_PRIORITY, 0U);
-  USER_RUNTIME_CREATE_TASK_OR_PANIC(task_sched_compare_scalar_l4,
-                                    RVV_TEST_PRIORITY, 0U);
+  g_sched_compare_scalar_pids[0] = USER_RUNTIME_CREATE_TASK_OR_PANIC(
+      task_sched_compare_scalar_l1, RVV_TEST_PRIORITY, 0U);
+  g_sched_compare_scalar_pids[1] = USER_RUNTIME_CREATE_TASK_OR_PANIC(
+      task_sched_compare_scalar_l2, RVV_TEST_PRIORITY, 0U);
+  g_sched_compare_scalar_pids[2] = USER_RUNTIME_CREATE_TASK_OR_PANIC(
+      task_sched_compare_scalar_l4, RVV_TEST_PRIORITY, 0U);
 
   for (int i = 0; i < SCHED_COMPARE_PHASES; i++) {
-    enum sched_policy policy = phases[i];
+    enum sched_policy policy =
+        i == 0 ? SCHED_POLICY_BASELINE : SCHED_POLICY_VECTOR_AWARE;
     uint64_t cycle_begin;
     uint64_t cycle_end;
 
@@ -254,13 +312,16 @@ int sched_compare_service_run(void) {
       return -1;
     }
     capture_sched_compare_task_stats_or_fail(&phase_results[i]);
-    sched_compare_emit_phase_result(phase_results[i].policy_name,
-                                    cycle_end - cycle_begin,
-                                    &phase_results[i].stats,
-                                    phase_results[i].total_failures);
+    sched_compare_emit_phase_result(
+        phase_results[i].policy_name, cycle_end - cycle_begin,
+        &phase_results[i].stats, phase_results[i].total_failures);
     if (phase_results[i].total_failures != 0U) {
       schedcmp_runtime_request_shutdown();
       (void)schedcmp_runtime_wait_until_stopped();
+      sched_compare_reap_worker_set(g_sched_compare_vector_pids,
+                                    SCHED_COMPARE_VECTOR_TASKS);
+      sched_compare_reap_worker_set(g_sched_compare_scalar_pids,
+                                    SCHED_COMPARE_SCALAR_TASKS);
       return -1;
     }
   }
@@ -271,11 +332,17 @@ int sched_compare_service_run(void) {
   sched_compare_emit_summary(&phase_results[0], &phase_results[1]);
   schedcmp_runtime_request_shutdown();
   (void)schedcmp_runtime_wait_until_stopped();
+  sched_compare_reap_worker_set(g_sched_compare_vector_pids,
+                                SCHED_COMPARE_VECTOR_TASKS);
+  sched_compare_reap_worker_set(g_sched_compare_scalar_pids,
+                                SCHED_COMPARE_SCALAR_TASKS);
   return 0;
 }
 
 #else
 
-int sched_compare_service_run(void) { return -1; }
+int sched_compare_service_run(void) {
+  return -1;
+}
 
 #endif

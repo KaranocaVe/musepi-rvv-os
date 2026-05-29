@@ -68,6 +68,9 @@ static enum sched_policy g_sched_policy = SCHED_POLICY_BASELINE;
 static int g_smoke_stats_emitted = 0;
 static uint8_t g_last_task_was_vector[MAXNUM_CPU];
 static uint8_t g_vector_bias_streak[MAXNUM_CPU];
+static volatile unsigned long g_sched_idle_kick_mask = 0UL;
+static volatile uint32_t g_user_code_generation = 0U;
+static uint32_t g_user_code_seen_generation[MAXNUM_CPU];
 // 抽奖调度的伪随机状态受 g_sched_lock 保护。
 static uint32_t g_lottery_state = 0x13572468U;
 static int g_preemption_enabled = 0;
@@ -76,6 +79,7 @@ static uint64_t sched_cycle_now(void);
 static void sched_validate_next_context_or_panic(reg_t hart, int previous,
                                                  int next,
                                                  struct context *next_context);
+static void sched_sync_user_icache_if_needed(reg_t hart);
 static int task_is_vector_locked(int task_id);
 static int pick_next_task_vector_aware_locked(reg_t hart);
 static int pick_highest_ready_priority_locked(void);
@@ -89,10 +93,9 @@ static void *sched_alloc_rvv_storage_raw(void);
 static reg_t sched_align_rvv_area(reg_t address);
 static void sched_context_attach_rvv_area(struct context *context, void *raw);
 #endif
-static int task_create_slot_with_flags_common(task_entry_t entry, reg_t entry_pc,
-                                              int use_entry_pc,
-                                              uint32_t priority,
-                                              uint32_t flags,
+static int task_create_slot_with_flags_common(task_entry_t entry,
+                                              reg_t entry_pc, int use_entry_pc,
+                                              uint32_t priority, uint32_t flags,
                                               int start_ready,
                                               int *out_task_id);
 
@@ -171,7 +174,31 @@ static inline reg_t align_down_reg(reg_t value, uint32_t alignment) {
   return value & ~((reg_t)alignment - 1U);
 }
 
-static inline reg_t sched_initial_status(reg_t base) { return base; }
+static inline reg_t sched_initial_status(reg_t base) {
+  return base;
+}
+
+void sched_note_user_code_loaded(void) {
+  asm volatile("fence.i" ::: "memory");
+  (void)__sync_add_and_fetch(&g_user_code_generation, 1U);
+}
+
+static void sched_sync_user_icache_if_needed(reg_t hart) {
+  uint32_t generation;
+
+  if (hart >= MAXNUM_CPU) {
+    panic("icache sync hart out of range");
+  }
+
+  generation = g_user_code_generation;
+  if (g_user_code_seen_generation[hart] == generation) {
+    return;
+  }
+
+  asm volatile("fence.i" ::: "memory");
+  __sync_synchronize();
+  g_user_code_seen_generation[hart] = generation;
+}
 
 #ifdef CONFIG_RVV
 static reg_t sched_task_initial_vs(uint32_t flags) {
@@ -262,7 +289,25 @@ static int sched_task_matches_live_rvv_hart_locked(int task_id, reg_t hart) {
 // hart 无可运行任务时进入的低功耗空闲循环。
 static void idle_hart_loop(void) {
   while (1) {
-    asm volatile("nop");
+    asm volatile("wfi");
+  }
+}
+
+static void sched_queue_idle_kick_locked(void) {
+  unsigned long hart_mask = 0UL;
+  reg_t self = r_tp();
+
+  for (int hart = 0; hart < MAXNUM_CPU; hart++) {
+    if ((reg_t)hart == self) {
+      continue;
+    }
+    if (g_current_task[hart] == -1) {
+      hart_mask |= (1UL << hart);
+    }
+  }
+
+  if (hart_mask != 0UL) {
+    g_sched_idle_kick_mask |= hart_mask;
   }
 }
 
@@ -326,6 +371,7 @@ static void ready_queue_push_back(int task_id) {
   queue->tail = task_id;
   queue->task_count++;
   task->in_ready_queue = 1;
+  sched_queue_idle_kick_locked();
 }
 
 // 前台任务可能不在队头，因此需要支持从队列中间摘除。
@@ -557,6 +603,7 @@ static void task_make_ready_locked(int task_id) {
 
 static struct context *task_run_context_locked(reg_t hart, int task_id,
                                                uint64_t cycle_now) {
+  sched_sync_user_icache_if_needed(hart);
   g_current_task[hart] = task_id;
   g_tasks[task_id].state = TASK_RUNNING;
   g_tasks[task_id].run_count++;
@@ -601,7 +648,8 @@ static void sched_validate_next_context_or_panic(reg_t hart, int previous,
   reg_t next_status;
 
   if (next_context == NULL) {
-    kprintf("schedule invalid next context: hart=%d previous=%d next=%d ptr=(null)\n",
+    kprintf("schedule invalid next context: hart=%d previous=%d next=%d "
+            "ptr=(null)\n",
             (int)hart, previous, next);
     panic("schedule next context null");
   }
@@ -612,7 +660,8 @@ static void sched_validate_next_context_or_panic(reg_t hart, int previous,
     return;
   }
 
-  kprintf("schedule invalid next context: hart=%d previous=%d next=%d ptr=%p status=0x%lx tp=0x%lx sp=0x%lx\n",
+  kprintf("schedule invalid next context: hart=%d previous=%d next=%d ptr=%p "
+          "status=0x%lx tp=0x%lx sp=0x%lx\n",
           (int)hart, previous, next, (void *)next_context,
           (unsigned long)next_status, (unsigned long)next_context->tp,
           (unsigned long)next_context->sp);
@@ -852,10 +901,8 @@ static int pick_next_task_vector_aware_locked(reg_t hart) {
       return vector_task;
     }
 
-    vector_task = pick_matching_vector_task_locked(hart,
-                                                   (uint32_t)highest_priority,
-                                                   0,
-                                                   VECTOR_AWARE_HEAD_WINDOW);
+    vector_task = pick_matching_vector_task_locked(
+        hart, (uint32_t)highest_priority, 0, VECTOR_AWARE_HEAD_WINDOW);
     if (vector_task >= 0) {
       return vector_task;
     }
@@ -943,9 +990,21 @@ static int sched_should_emit_smoke_locked(void) {
 // 6. public scheduler API
 // ---------------------------------------------------------------------------
 
-void sched_lock(void) { spin_lock(&g_sched_lock); }
+void sched_lock(void) {
+  spin_lock(&g_sched_lock);
+}
 
-void sched_unlock(void) { spin_unlock(&g_sched_lock); }
+void sched_unlock(void) {
+  spin_unlock(&g_sched_lock);
+  {
+    unsigned long hart_mask =
+        __sync_lock_test_and_set(&g_sched_idle_kick_mask, 0UL);
+
+    if (hart_mask != 0UL) {
+      (void)sbi_send_ipi(hart_mask, 0UL);
+    }
+  }
+}
 
 // 初始化调度器全局状态，并初始化当前 hart 的本地调度状态。
 void sched_init(void) {
@@ -978,6 +1037,7 @@ void sched_init(void) {
   g_task_count = 0;
   scheduler_stats_reset(&g_scheduler_stats);
   g_sched_policy = SCHED_POLICY_BASELINE;
+  g_sched_idle_kick_mask = 0UL;
   g_lottery_state = 0x13572468U;
   g_preemption_enabled = 0;
   proc_init();
@@ -1011,14 +1071,15 @@ void sched_start(void) {
 }
 
 // 返回当前是否可以在陷入处理里执行调度。
-int sched_can_preempt(void) { return g_preemption_enabled && g_task_count > 0; }
+int sched_can_preempt(void) {
+  return g_preemption_enabled && g_task_count > 0;
+}
 
 int sched_set_policy(enum sched_policy policy) {
   int ok = 0;
 
   spin_lock(&g_sched_lock);
-  if (policy == SCHED_POLICY_BASELINE ||
-      policy == SCHED_POLICY_VECTOR_AWARE) {
+  if (policy == SCHED_POLICY_BASELINE || policy == SCHED_POLICY_VECTOR_AWARE) {
     g_sched_policy = policy;
     ok = 1;
   }
@@ -1115,12 +1176,14 @@ int sched_dump_stats(void) {
   }
   spin_unlock(&g_sched_lock);
 
-  kprintf("policy=%s total_switches=%d vector_switches=%d vector_mixed_switches=%d vector_affinity_hits=%d scheduler_cycles=%ld foreground_guard=%s\n",
-          sched_policy_name(policy), (int)stats.total_switches,
-          (int)stats.vector_switches, (int)stats.vector_mixed_switches,
-          (int)stats.vector_affinity_hits,
-          (long)stats.scheduler_cycles, "ok");
-  kprintf("kernel=stats-probe variant=%s cycles=%ld context_switches=%d vector_saves=%d vector_restores=%d scheduler_cycles=%ld result=ok\n",
+  kprintf(
+      "policy=%s total_switches=%d vector_switches=%d vector_mixed_switches=%d "
+      "vector_affinity_hits=%d scheduler_cycles=%ld foreground_guard=%s\n",
+      sched_policy_name(policy), (int)stats.total_switches,
+      (int)stats.vector_switches, (int)stats.vector_mixed_switches,
+      (int)stats.vector_affinity_hits, (long)stats.scheduler_cycles, "ok");
+  kprintf("kernel=stats-probe variant=%s cycles=%ld context_switches=%d "
+          "vector_saves=%d vector_restores=%d scheduler_cycles=%ld result=ok\n",
           sched_policy_name(policy), (long)total_run_cycles,
           (int)total_context_switches, (int)total_vector_saves,
           (int)total_vector_restores, (long)stats.scheduler_cycles);
@@ -1128,10 +1191,9 @@ int sched_dump_stats(void) {
 }
 
 // 创建任务并指定调度优先级和任务标志。
-static int task_create_slot_with_flags_common(task_entry_t entry, reg_t entry_pc,
-                                              int use_entry_pc,
-                                              uint32_t priority,
-                                              uint32_t flags,
+static int task_create_slot_with_flags_common(task_entry_t entry,
+                                              reg_t entry_pc, int use_entry_pc,
+                                              uint32_t priority, uint32_t flags,
                                               int start_ready,
                                               int *out_task_id) {
   void *stack_allocation;
@@ -1284,7 +1346,9 @@ int task_current_is_foreground(void) {
 }
 
 #ifdef CONFIG_RVV
-int sched_rvv_context_enabled(void) { return g_rvv_vlenb != 0U; }
+int sched_rvv_context_enabled(void) {
+  return g_rvv_vlenb != 0U;
+}
 
 void sched_note_vector_save(struct context *context) {
   int task_id;
@@ -1416,7 +1480,9 @@ void schedule(void) {
 }
 
 // 通过 supervisor software interrupt 主动让出 CPU。
-void task_yield(void) { w_sip(r_sip() | SIP_SSIP); }
+void task_yield(void) {
+  w_sip(r_sip() | SIP_SSIP);
+}
 
 // 简单忙等延迟，仅用于实验任务输出节流。
 void task_delay(volatile int count) {
