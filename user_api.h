@@ -70,6 +70,8 @@ extern int proc_argc(void);
 extern int proc_getarg(int index, char *buf, unsigned int cap);
 extern int yield(void);
 extern uint64_t getcycle(void);
+extern int wait_u32(volatile uint32_t *addr, uint32_t expected);
+extern int wake_u32(volatile uint32_t *addr, int max_count);
 extern int stats_reset(void);
 extern int stats_dump(void);
 extern int hpc_set_policy(int policy);
