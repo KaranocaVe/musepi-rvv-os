@@ -1379,3 +1379,7 @@ tick: 7
 | 构建系统接线 | c350c45 | 更新构建系统，将 `syscall.c`、`userlib.c` 和 `usys.S` 编入最终内核镜像 |
 | 后台任务演示 | 4ea9975 | 将后台 worker 改为通过 `gethid` 报告 hart，并使用 `read` 验证后台读取被拒绝 |
 | 前台命令任务 | 4df9891 | 添加前台 `task_cmd`，使用 `scanf` 循环读取命令并通过 `printf` 回显 |
+
+## 大实验报告
+
+大实验最终报告见 `MusePiPro-Technical-Report.md`。相关图片资源已整理至 `report-assets/`，关键实板日志已整理至 `report-logs/`。

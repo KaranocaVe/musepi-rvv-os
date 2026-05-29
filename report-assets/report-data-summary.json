@@ -1,0 +1,115 @@
+{
+  "sources": {
+    "bench_log": "/Users/karanocave/Code/MusePiPro/serial-2026-05-28-225518.log",
+    "system_log": "/Users/karanocave/Code/MusePiPro/serial-2026-05-28-170214.log"
+  },
+  "bench_rows": [
+    {
+      "kernel": "vecadd",
+      "aggregation": "median",
+      "scalar": 30888,
+      "rvv": 15592,
+      "parallel": 73776,
+      "speedup_rvv": 1981,
+      "speedup_parallel": 418
+    },
+    {
+      "kernel": "saxpy",
+      "aggregation": "median",
+      "scalar": 62030,
+      "rvv": 16883,
+      "parallel": 66569,
+      "speedup_rvv": 3674,
+      "speedup_parallel": 931
+    },
+    {
+      "kernel": "stencil",
+      "aggregation": "median",
+      "scalar": 60793,
+      "rvv": 14911,
+      "parallel": 76524,
+      "speedup_rvv": 4077,
+      "speedup_parallel": 794
+    },
+    {
+      "kernel": "dot",
+      "aggregation": "median",
+      "scalar": 43868,
+      "rvv": 20142,
+      "parallel": 74886,
+      "speedup_rvv": 2177,
+      "speedup_parallel": 585
+    },
+    {
+      "kernel": "matvec",
+      "aggregation": "median",
+      "scalar": 1336772,
+      "rvv": 532849,
+      "parallel": 113751,
+      "speedup_rvv": 2508,
+      "speedup_parallel": 11751
+    }
+  ],
+  "sched_summary": {
+    "baseline_mixed": 831,
+    "vector_aware_mixed": 224,
+    "baseline_switches": 2412,
+    "vector_aware_switches": 1094,
+    "baseline_affinity_hits": 0,
+    "vector_aware_affinity_hits": 0,
+    "baseline_sched_cycles": 25004364,
+    "vector_aware_sched_cycles": 16968192
+  },
+  "prof_rows": [
+    {
+      "hart": 0,
+      "samples": 4,
+      "cycles": 479999515,
+      "instret": 479966110,
+      "branch_misses": 46,
+      "backend_stalls": 32513,
+      "icache_misses": 16,
+      "dcache_misses": 87
+    },
+    {
+      "hart": 1,
+      "samples": 4,
+      "cycles": 479995092,
+      "instret": 479929817,
+      "branch_misses": 31,
+      "backend_stalls": 30152,
+      "icache_misses": 12,
+      "dcache_misses": 278
+    },
+    {
+      "hart": 2,
+      "samples": 4,
+      "cycles": 479999515,
+      "instret": 479954257,
+      "branch_misses": 29,
+      "backend_stalls": 33703,
+      "icache_misses": 5,
+      "dcache_misses": 235
+    },
+    {
+      "hart": 3,
+      "samples": 4,
+      "cycles": 479991525,
+      "instret": 479954751,
+      "branch_misses": 27,
+      "backend_stalls": 28973,
+      "icache_misses": 14,
+      "dcache_misses": 113
+    },
+    {
+      "hart": 7,
+      "samples": 4,
+      "cycles": 550175841,
+      "instret": 322260436,
+      "branch_misses": 147,
+      "backend_stalls": 266106133,
+      "icache_misses": 177,
+      "dcache_misses": 294
+    }
+  ]
+}

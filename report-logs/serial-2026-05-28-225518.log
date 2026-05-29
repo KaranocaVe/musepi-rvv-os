@@ -1,0 +1,40 @@
+                                                                                                                                                             
+(base) 
+# karanocave @ MacBookAir in ~ [21:33:49] 
+$ cd Coode/   
+kernel=vecadd variant=parallel-rvv cycles=73776 context_switches=2 vector_saves=0 vector_restores=0 scheduler_cycles=149365 result=ok
+bench-summary kernel=vecadd n=4096 aggregation=median scalar_cycles=30888 rvv_cycles=15592 parallel_rvv_cycles=73776 speedup_rvv_milli=1981 speedup_parallel_milli=418 result=ok
+bench-samples kernel=saxpy variant=scalar warmup=1 samples=5 c=61430,62030,62085 ctx=0,0,0 vs=0,0,0 vr=0,0,0 sc=0,0,0 result=ok
+kernel=saxpy variant=scalar cycles=62030 context_switches=0 vector_saves=0 vector_restores=0 scheduler_cycles=0 result=ok
+bench-samples kernel=saxpy variant=rvv warmup=1 samples=5 c=16760,16883,17140 ctx=0,0,0 vs=0,0,0 vr=0,0,0 sc=0,0,0 result=ok
+kernel=saxpy variant=rvv cycles=16883 context_switches=0 vector_saves=0 vector_restores=0 scheduler_cycles=0 result=ok
+bench-samples kernel=saxpy variant=parallel-rvv warmup=1 samples=5 c=59949,66569,109113 ctx=2,2,2 vs=0,0,0 vr=0,0,0 sc=128667,142857,157517 result=ok
+kernel=saxpy variant=parallel-rvv cycles=66569 context_switches=2 vector_saves=0 vector_restores=0 scheduler_cycles=142857 result=ok
+bench-summary kernel=saxpy n=4096 aggregation=median scalar_cycles=62030 rvv_cycles=16883 parallel_rvv_cycles=66569 speedup_rvv_milli=3674 speedup_parallel_milli=931 result=ok
+bench-samples kernel=stencil variant=scalar warmup=1 samples=5 c=60365,60793,61289 ctx=0,0,0 vs=0,0,0 vr=0,0,0 sc=0,0,0 result=ok
+kernel=stencil variant=scalar cycles=60793 context_switches=0 vector_saves=0 vector_restores=0 scheduler_cycles=0 result=ok
+bench-samples kernel=stencil variant=rvv warmup=1 samples=5 c=14882,14911,14961 ctx=0,0,0 vs=0,0,0 vr=0,0,0 sc=0,0,0 result=ok
+kernel=stencil variant=rvv cycles=14911 context_switches=0 vector_saves=0 vector_restores=0 scheduler_cycles=0 result=ok
+bench-samples kernel=stencil variant=parallel-rvv warmup=1 samples=5 c=65958,76524,98697 ctx=2,2,2 vs=0,0,0 vr=0,0,0 sc=114498,163796,151303 result=ok
+kernel=stencil variant=parallel-rvv cycles=76524 context_switches=2 vector_saves=0 vector_restores=0 scheduler_cycles=163796 result=ok
+bench-summary kernel=stencil n=4096 aggregation=median scalar_cycles=60793 rvv_cycles=14911 parallel_rvv_cycles=76524 speedup_rvv_milli=4077 speedup_parallel_milli=794 result=ok
+bench-samples kernel=dot variant=scalar warmup=1 samples=5 c=43634,43868,43983 ctx=0,0,0 vs=0,0,0 vr=0,0,0 sc=0,0,0 result=ok
+kernel=dot variant=scalar cycles=43868 context_switches=0 vector_saves=0 vector_restores=0 scheduler_cycles=0 result=ok
+bench-samples kernel=dot variant=rvv warmup=1 samples=5 c=19614,20142,20832 ctx=0,0,0 vs=0,0,0 vr=0,0,0 sc=0,0,0 result=ok
+kernel=dot variant=rvv cycles=20142 context_switches=0 vector_saves=0 vector_restores=0 scheduler_cycles=0 result=ok
+bench-samples kernel=dot variant=parallel-rvv warmup=1 samples=5 c=57905,74886,89013 ctx=2,2,2 vs=0,0,0 vr=0,0,0 sc=112238,113525,135190 result=ok
+kernel=dot variant=parallel-rvv cycles=74886 context_switches=2 vector_saves=0 vector_restores=0 scheduler_cycles=113525 result=ok
+bench-summary kernel=dot n=4096 aggregation=median scalar_cycles=43868 rvv_cycles=20142 parallel_rvv_cycles=74886 speedup_rvv_milli=2177 speedup_parallel_milli=585 result=ok
+bench-samples kernel=matvec variant=scalar warmup=1 samples=5 c=1335260,1336772,1340275 ctx=0,0,0 vs=0,0,0 vr=0,0,0 sc=0,0,0 result=ok
+kernel=matvec variant=scalar cycles=1336772 context_switches=0 vector_saves=0 vector_restores=0 scheduler_cycles=0 result=ok
+bench-samples kernel=matvec variant=rvv warmup=1 samples=5 c=532176,532849,535144 ctx=0,0,0 vs=0,0,0 vr=0,0,0 sc=0,0,0 result=ok
+kernel=matvec variant=rvv cycles=532849 context_switches=0 vector_saves=0 vector_restores=0 scheduler_cycles=0 result=ok
+bench-samples kernel=matvec variant=parallel-rvv warmup=1 samples=5 c=89020,113751,133792 ctx=2,2,2 vs=0,0,0 vr=0,0,0 sc=153714,178916,178229 result=ok
+kernel=matvec variant=parallel-rvv cycles=113751 context_switches=2 vector_saves=0 vector_restores=0 scheduler_cycles=178916 result=ok
+bench-summary kernel=matvec n=256 aggregation=median scalar_cycles=1336772 rvv_cycles=532849 parallel_rvv_cycles=113751 speedup_rvv_milli=2508 speedup_parallel_milli=11751 result=ok
+benchmark-table kernel=vecadd aggregation=median scalar=30888 rvv=15592 parallel_rvv=73776 speedup_rvv_milli=1981 speedup_parallel_milli=418
+benchmark-table kernel=saxpy aggregation=median scalar=62030 rvv=16883 parallel_rvv=66569 speedup_rvv_milli=3674 speedup_parallel_milli=931
+benchmark-table kernel=stencil aggregation=median scalar=60793 rvv=14911 parallel_rvv=76524 speedup_rvv_milli=4077 speedup_parallel_milli=794
+benchmark-table kernel=dot aggregation=median scalar=43868 rvv=20142 parallel_rvv=74886 speedup_rvv_milli=2177 speedup_parallel_milli=585
+benchmark-table kernel=matvec aggregation=median scalar=1336772 rvv=532849 parallel_rvv=113751 speedup_rvv_milli=2508 speedup_parallel_milli=11751
+[/] musepi$ 
