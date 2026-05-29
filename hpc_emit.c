@@ -57,26 +57,25 @@ void user_emit_bench_samples_line(const char *kernel, const char *variant,
     return;
   }
 
-  printf(
-      "bench-samples kernel=%s variant=%s warmup=%d samples=%d "
-      "c=%llu,%llu,%llu ctx=%d,%d,%d vs=%d,%d,%d vr=%d,%d,%d "
-      "sc=%llu,%llu,%llu result=ok\n",
-      kernel_name, variant_name, TASK_BENCH_WARMUP, TASK_BENCH_SAMPLES,
-      (unsigned long long)series->best.cycles,
-      (unsigned long long)series->median.cycles,
-      (unsigned long long)series->worst.cycles,
-      (int)series->best.stats.total_context_switches,
-      (int)series->median.stats.total_context_switches,
-      (int)series->worst.stats.total_context_switches,
-      (int)series->best.stats.total_vector_saves,
-      (int)series->median.stats.total_vector_saves,
-      (int)series->worst.stats.total_vector_saves,
-      (int)series->best.stats.total_vector_restores,
-      (int)series->median.stats.total_vector_restores,
-      (int)series->worst.stats.total_vector_restores,
-      (unsigned long long)series->best.stats.scheduler_cycles,
-      (unsigned long long)series->median.stats.scheduler_cycles,
-      (unsigned long long)series->worst.stats.scheduler_cycles);
+  printf("bench-samples kernel=%s variant=%s warmup=%d samples=%d "
+         "c=%llu,%llu,%llu ctx=%d,%d,%d vs=%d,%d,%d vr=%d,%d,%d "
+         "sc=%llu,%llu,%llu result=ok\n",
+         kernel_name, variant_name, TASK_BENCH_WARMUP, TASK_BENCH_SAMPLES,
+         (unsigned long long)series->best.cycles,
+         (unsigned long long)series->median.cycles,
+         (unsigned long long)series->worst.cycles,
+         (int)series->best.stats.total_context_switches,
+         (int)series->median.stats.total_context_switches,
+         (int)series->worst.stats.total_context_switches,
+         (int)series->best.stats.total_vector_saves,
+         (int)series->median.stats.total_vector_saves,
+         (int)series->worst.stats.total_vector_saves,
+         (int)series->best.stats.total_vector_restores,
+         (int)series->median.stats.total_vector_restores,
+         (int)series->worst.stats.total_vector_restores,
+         (unsigned long long)series->best.stats.scheduler_cycles,
+         (unsigned long long)series->median.stats.scheduler_cycles,
+         (unsigned long long)series->worst.stats.scheduler_cycles);
 }
 
 void user_emit_bench_summary_line(const char *kernel, int length,
@@ -120,8 +119,8 @@ void user_emit_task_stats_line(const char *label,
          name, (int)stats->task_id, (int)stats->priority,
          (unsigned)stats->flags, (int)stats->run_count,
          (unsigned long long)stats->run_cycles, (int)stats->context_switches,
-         (int)stats->preemptions,
-         (int)stats->vector_saves, (int)stats->vector_restores);
+         (int)stats->preemptions, (int)stats->vector_saves,
+         (int)stats->vector_restores);
 }
 
 void user_emit_stats_contract_probe(const char *label) {

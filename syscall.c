@@ -401,8 +401,8 @@ void do_syscall(struct context *cxt) {
                                       (uint32_t)cxt->a2);
     break;
   case SYS_wait_u32:
-    cxt->a0 = (reg_t)sys_wait_u32((volatile uint32_t *)cxt->a0,
-                                  (uint32_t)cxt->a1);
+    cxt->a0 =
+        (reg_t)sys_wait_u32((volatile uint32_t *)cxt->a0, (uint32_t)cxt->a1);
     break;
   case SYS_wake_u32:
     cxt->a0 = (reg_t)sys_wake_u32((volatile uint32_t *)cxt->a0, (int)cxt->a1);
