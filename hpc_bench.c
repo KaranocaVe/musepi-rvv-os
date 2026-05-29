@@ -19,9 +19,9 @@
 
 static struct bench_run_result g_bench_runs[TASK_BENCH_SAMPLES];
 
-static int bench_capture_run(struct bench_run_result *run, hpc_bench_hook_t prepare,
-                             hpc_bench_hook_t execute, hpc_bench_hook_t validate,
-                             void *arg) {
+static int bench_capture_run(struct bench_run_result *run,
+                             hpc_bench_hook_t prepare, hpc_bench_hook_t execute,
+                             hpc_bench_hook_t validate, void *arg) {
   for (int attempt = 0; attempt < TASK_BENCH_SAMPLE_RETRIES; attempt++) {
     unsigned int begin_hart = 0U;
     unsigned int end_hart = 0U;

@@ -218,8 +218,8 @@ int hpc_parallel_for(int begin, int end, int grain,
   g_hpc_runtime.kernel = kernel;
   g_hpc_runtime.arg = arg;
   hpc_store_fence();
-  for (int worker = 0; worker < worker_count && dispatch_workers < target_workers;
-       worker++) {
+  for (int worker = 0;
+       worker < worker_count && dispatch_workers < target_workers; worker++) {
     if (g_hpc_runtime.slots[worker].ready != 0U) {
       active_worker_ids[dispatch_workers] = worker;
       dispatch_workers++;

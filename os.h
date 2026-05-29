@@ -355,6 +355,8 @@ extern int proc_waitpid(int pid, int *status);
 extern int proc_kill(int pid);
 extern void proc_exit_current(int status);
 extern int proc_list(struct proc_info *buf, int max_count);
+extern int proc_wait_u32(volatile uint32_t *addr, uint32_t expected);
+extern int proc_wake_u32(volatile uint32_t *addr, int max_count);
 extern int proc_fd_read(int fd, char *buf, uint32_t count);
 extern int proc_fd_write(int fd, const char *buf, uint32_t count);
 extern int proc_fd_open(const char *path, int flags);

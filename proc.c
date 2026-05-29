@@ -27,6 +27,8 @@ struct proc_entry {
   int is_init;
   int exit_status;
   int kill_pending;
+  volatile uint32_t *wait_u32_addr;
+  uint32_t wait_u32_expected;
   int wait_target_pid;
   int wait_result_pid;
   int wait_result_status;
@@ -198,6 +200,8 @@ static void proc_complete_blocked_syscall_locked(int proc_index, reg_t retval) {
     return;
   }
 
+  g_procs[proc_index].wait_u32_addr = NULL;
+  g_procs[proc_index].wait_u32_expected = 0U;
   g_procs[proc_index].wait_target_pid = 0;
   g_procs[proc_index].wait_status_ptr = NULL;
   (void)sched_resume_blocked_syscall_locked(task_index, retval);
@@ -467,6 +471,8 @@ static void proc_finish_exit_locked(int proc_index, int exit_status) {
   parent_pid = g_procs[proc_index].ppid;
   g_procs[proc_index].exit_status = exit_status;
   g_procs[proc_index].kill_pending = 0;
+  g_procs[proc_index].wait_u32_addr = NULL;
+  g_procs[proc_index].wait_u32_expected = 0U;
   proc_close_all_fds_locked(&g_procs[proc_index]);
   (void)sched_set_task_state_locked(task_index, PROC_STATE_ZOMBIE);
   proc_reparent_children_locked(exiting_pid, g_init_pid);
@@ -1126,6 +1132,74 @@ int proc_list(struct proc_info *buf, int max_count) {
   }
   sched_unlock();
   return count;
+}
+
+int proc_wait_u32(volatile uint32_t *addr, uint32_t expected) {
+  int proc_index;
+  int task_index;
+
+  if (addr == NULL) {
+    return -1;
+  }
+
+  sched_lock();
+  proc_index = proc_current_entry_locked();
+  if (proc_index < 0) {
+    sched_unlock();
+    return -1;
+  }
+  if (*addr != expected) {
+    sched_unlock();
+    return 0;
+  }
+
+  task_index = g_procs[proc_index].task_index;
+  g_procs[proc_index].wait_u32_addr = addr;
+  g_procs[proc_index].wait_u32_expected = expected;
+  if (sched_set_task_state_locked(task_index, PROC_STATE_BLOCKED) != 0) {
+    g_procs[proc_index].wait_u32_addr = NULL;
+    g_procs[proc_index].wait_u32_expected = 0U;
+    sched_unlock();
+    return -1;
+  }
+  sched_unlock();
+  prof_note_sched_reason(4U);
+  schedule();
+  panic("proc_wait_u32 resumed unexpectedly");
+  return -1;
+}
+
+int proc_wake_u32(volatile uint32_t *addr, int max_count) {
+  int woke = 0;
+
+  if (addr == NULL || max_count == 0) {
+    return 0;
+  }
+  if (max_count < 0) {
+    max_count = MAX_TASKS;
+  }
+
+  sched_lock();
+  for (int i = 0; i < MAX_TASKS && woke < max_count; i++) {
+    int task_index;
+
+    if (!g_procs[i].used || g_procs[i].wait_u32_addr != addr) {
+      continue;
+    }
+    task_index = g_procs[i].task_index;
+    if (sched_task_state_locked(task_index) != PROC_STATE_BLOCKED) {
+      g_procs[i].wait_u32_addr = NULL;
+      g_procs[i].wait_u32_expected = 0U;
+      continue;
+    }
+    if (*addr == g_procs[i].wait_u32_expected) {
+      continue;
+    }
+    proc_complete_blocked_syscall_locked(i, 0U);
+    woke++;
+  }
+  sched_unlock();
+  return woke;
 }
 
 int proc_fd_read(int fd, char *buf, uint32_t count) {

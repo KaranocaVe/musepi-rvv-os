@@ -174,6 +174,8 @@ static inline struct sbiret sbi_ecall(long ext, long fid, long arg0, long arg1,
 
 #define SBI_EXT_TIME 0x54494d45L
 #define SBI_EXT_TIME_SET_TIMER 0L
+#define SBI_EXT_IPI 0x735049L
+#define SBI_EXT_IPI_SEND_IPI 0L
 #define SBI_EXT_HSM 0x48534dL
 #define SBI_EXT_HSM_HART_START 0L
 #define SBI_EXT_PMU 0x504D55L
@@ -214,6 +216,12 @@ static inline uint64_t sbi_pmu_event_hw_cache(unsigned long cache_id,
 static inline struct sbiret sbi_set_timer(uint64_t stime_value) {
   return sbi_ecall(SBI_EXT_TIME, SBI_EXT_TIME_SET_TIMER, (long)stime_value, 0,
                    0, 0, 0, 0);
+}
+
+static inline struct sbiret sbi_send_ipi(unsigned long hart_mask,
+                                         unsigned long hart_base) {
+  return sbi_ecall(SBI_EXT_IPI, SBI_EXT_IPI_SEND_IPI, (long)hart_mask,
+                   (long)hart_base, 0, 0, 0, 0);
 }
 
 static inline struct sbiret sbi_hart_start(uint64_t hartid, uint64_t start_addr,

@@ -276,6 +276,14 @@ static int sys_console_edit(int op, const char *buf, uint32_t len) {
   }
 }
 
+static int sys_wait_u32(volatile uint32_t *addr, uint32_t expected) {
+  return proc_wait_u32(addr, expected);
+}
+
+static int sys_wake_u32(volatile uint32_t *addr, int max_count) {
+  return proc_wake_u32(addr, max_count);
+}
+
 // 根据保存在上下文中的系统调用号分发，并把返回值写回 a0。
 void do_syscall(struct context *cxt) {
   uint32_t syscall_num;
@@ -391,6 +399,13 @@ void do_syscall(struct context *cxt) {
   case SYS_console_edit:
     cxt->a0 = (reg_t)sys_console_edit((int)cxt->a0, (const char *)cxt->a1,
                                       (uint32_t)cxt->a2);
+    break;
+  case SYS_wait_u32:
+    cxt->a0 =
+        (reg_t)sys_wait_u32((volatile uint32_t *)cxt->a0, (uint32_t)cxt->a1);
+    break;
+  case SYS_wake_u32:
+    cxt->a0 = (reg_t)sys_wake_u32((volatile uint32_t *)cxt->a0, (int)cxt->a1);
     break;
   default:
     kprintf("Unknown syscall no: %d\n", (int)syscall_num);
