@@ -1,4 +1,4 @@
-#include "os.h"
+#include "task_runtime.h"
 
 #define USER_PROG_DEFAULT_PRIORITY 8U
 #define USER_PROG_HIGH_PRIORITY 4U
@@ -65,10 +65,10 @@ static const struct user_program_spec g_user_programs[] = {
      USER_PROG_DEFAULT_PRIORITY},
     {"hpc", "/bin/hpc", g_userprog_hpc_image, g_userprog_hpc_image_end,
      g_userprog_hpc_symtab, g_userprog_hpc_symtab_end,
-     TASK_FLAG_COMPUTE_BOUND | TASK_FLAG_VECTOR, USER_PROG_DEFAULT_PRIORITY},
+     TASK_FLAG_COMPUTE_BOUND | TASK_FLAG_VECTOR, HPC_LAUNCHER_PRIORITY},
     {"schedcmp", "/bin/schedcmp", g_userprog_schedcmp_image,
      g_userprog_schedcmp_image_end, g_userprog_schedcmp_symtab,
-     g_userprog_schedcmp_symtab_end, 0U, USER_PROG_DEFAULT_PRIORITY},
+     g_userprog_schedcmp_symtab_end, 0U, HPC_LAUNCHER_PRIORITY},
 };
 
 static const struct user_program_spec *
