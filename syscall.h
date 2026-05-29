@@ -33,5 +33,6 @@
 #define SYS_spawn_self_image_offset 30
 #define SYS_prof_reset 31
 #define SYS_prof_dump 32
+#define SYS_console_edit 33
 
 #endif // __SYSCALL_H__

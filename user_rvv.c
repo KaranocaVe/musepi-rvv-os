@@ -49,16 +49,15 @@ void vecadd_rvv_kernel_range(int worker_id, int begin, int end, void *arg) {
   while (index < end) {
     size_t vl;
 
-    asm volatile(
-        "vsetvli %0, %4, e32, m1, ta, ma\n"
-        "vle32.v v0, (%1)\n"
-        "vle32.v v1, (%2)\n"
-        "vadd.vv v2, v0, v1\n"
-        "vse32.v v2, (%3)\n"
-        : "=&r"(vl)
-        : "r"(job->lhs + index), "r"(job->rhs + index),
-          "r"(job->dst + index), "r"((size_t)(end - index))
-        : "memory");
+    asm volatile("vsetvli %0, %4, e32, m1, ta, ma\n"
+                 "vle32.v v0, (%1)\n"
+                 "vle32.v v1, (%2)\n"
+                 "vadd.vv v2, v0, v1\n"
+                 "vse32.v v2, (%3)\n"
+                 : "=&r"(vl)
+                 : "r"(job->lhs + index), "r"(job->rhs + index),
+                   "r"(job->dst + index), "r"((size_t)(end - index))
+                 : "memory");
     index += (int)vl;
   }
 }
@@ -76,17 +75,16 @@ void saxpy_rvv_kernel_range(int worker_id, int begin, int end, void *arg) {
     reg_t alpha = (reg_t)job->alpha;
     size_t vl;
 
-    asm volatile(
-        "vsetvli %0, %5, e32, m1, ta, ma\n"
-        "vle32.v v0, (%1)\n"
-        "vle32.v v1, (%2)\n"
-        "vmul.vx v2, v0, %4\n"
-        "vadd.vv v3, v2, v1\n"
-        "vse32.v v3, (%3)\n"
-        : "=&r"(vl)
-        : "r"(job->x + index), "r"(job->y + index), "r"(job->dst + index),
-          "r"(alpha), "r"((size_t)(end - index))
-        : "memory");
+    asm volatile("vsetvli %0, %5, e32, m1, ta, ma\n"
+                 "vle32.v v0, (%1)\n"
+                 "vle32.v v1, (%2)\n"
+                 "vmul.vx v2, v0, %4\n"
+                 "vadd.vv v3, v2, v1\n"
+                 "vse32.v v3, (%3)\n"
+                 : "=&r"(vl)
+                 : "r"(job->x + index), "r"(job->y + index),
+                   "r"(job->dst + index), "r"(alpha), "r"((size_t)(end - index))
+                 : "memory");
     index += (int)vl;
   }
 }
@@ -113,19 +111,18 @@ void stencil_rvv_kernel_range(int worker_id, int begin, int end, void *arg) {
   while (index < limit) {
     size_t vl;
 
-    asm volatile(
-        "vsetvli %0, %4, e32, m1, ta, ma\n"
-        "vle32.v v0, (%1)\n"
-        "vle32.v v1, (%2)\n"
-        "vle32.v v2, (%3)\n"
-        "vadd.vv v3, v0, v1\n"
-        "vadd.vv v4, v3, v2\n"
-        "vse32.v v4, (%5)\n"
-        : "=&r"(vl)
-        : "r"(job->src + index - 1), "r"(job->src + index),
-          "r"(job->src + index + 1), "r"((size_t)(limit - index)),
-          "r"(job->dst + index)
-        : "memory");
+    asm volatile("vsetvli %0, %4, e32, m1, ta, ma\n"
+                 "vle32.v v0, (%1)\n"
+                 "vle32.v v1, (%2)\n"
+                 "vle32.v v2, (%3)\n"
+                 "vadd.vv v3, v0, v1\n"
+                 "vadd.vv v4, v3, v2\n"
+                 "vse32.v v4, (%5)\n"
+                 : "=&r"(vl)
+                 : "r"(job->src + index - 1), "r"(job->src + index),
+                   "r"(job->src + index + 1), "r"((size_t)(limit - index)),
+                   "r"(job->dst + index)
+                 : "memory");
     index += (int)vl;
   }
 }
@@ -144,18 +141,17 @@ int dot_rvv_kernel_range(int worker_id, int begin, int end, void *arg) {
     size_t vl;
     int partial = 0;
 
-    asm volatile(
-        "vsetvli %0, %4, e32, m1, ta, ma\n"
-        "vle32.v v0, (%2)\n"
-        "vle32.v v1, (%3)\n"
-        "vmul.vv v2, v0, v1\n"
-        "vmv.v.i v3, 0\n"
-        "vredsum.vs v3, v2, v3\n"
-        "vmv.x.s %1, v3\n"
-        : "=&r"(vl), "=&r"(partial)
-        : "r"(job->lhs + index), "r"(job->rhs + index),
-          "r"((size_t)(end - index))
-        : "memory");
+    asm volatile("vsetvli %0, %4, e32, m1, ta, ma\n"
+                 "vle32.v v0, (%2)\n"
+                 "vle32.v v1, (%3)\n"
+                 "vmul.vv v2, v0, v1\n"
+                 "vmv.v.i v3, 0\n"
+                 "vredsum.vs v3, v2, v3\n"
+                 "vmv.x.s %1, v3\n"
+                 : "=&r"(vl), "=&r"(partial)
+                 : "r"(job->lhs + index), "r"(job->rhs + index),
+                   "r"((size_t)(end - index))
+                 : "memory");
     sum += partial;
     index += (int)vl;
   }
@@ -180,18 +176,17 @@ void matvec_rvv_kernel_range(int worker_id, int begin, int end, void *arg) {
       size_t vl;
       int partial = 0;
 
-      asm volatile(
-          "vsetvli %0, %4, e32, m1, ta, ma\n"
-          "vle32.v v0, (%2)\n"
-          "vle32.v v1, (%3)\n"
-          "vmul.vv v2, v0, v1\n"
-          "vmv.v.i v3, 0\n"
-          "vredsum.vs v3, v2, v3\n"
-          "vmv.x.s %1, v3\n"
-          : "=&r"(vl), "=&r"(partial)
-          : "r"(row_ptr + index), "r"(job->vec + index),
-            "r"((size_t)(job->cols - index))
-          : "memory");
+      asm volatile("vsetvli %0, %4, e32, m1, ta, ma\n"
+                   "vle32.v v0, (%2)\n"
+                   "vle32.v v1, (%3)\n"
+                   "vmul.vv v2, v0, v1\n"
+                   "vmv.v.i v3, 0\n"
+                   "vredsum.vs v3, v2, v3\n"
+                   "vmv.x.s %1, v3\n"
+                   : "=&r"(vl), "=&r"(partial)
+                   : "r"(row_ptr + index), "r"(job->vec + index),
+                     "r"((size_t)(job->cols - index))
+                   : "memory");
       sum += partial;
       index += (int)vl;
     }
@@ -219,23 +214,22 @@ void rvv_probe_seed_registers(int fill_value) {
   reg_t fill2 = rvv_probe_expected_lane2(fill_value);
   reg_t fill3 = rvv_probe_expected_lane3(fill_value);
 
-  asm volatile(
-      "vsetivli %0, 4, e32, m1, ta, ma\n"
-      "vmv.v.x v0, %1\n"
-      "vmv.v.x v8, %2\n"
-      "vmv.v.x v16, %3\n"
-      "vmv.v.x v24, %4\n"
-      "vadd.vi v0, v0, 1\n"
-      "vadd.vi v8, v8, 1\n"
-      "vadd.vi v16, v16, 1\n"
-      "vadd.vi v24, v24, 1\n"
-      "vadd.vi v0, v0, -1\n"
-      "vadd.vi v8, v8, -1\n"
-      "vadd.vi v16, v16, -1\n"
-      "vadd.vi v24, v24, -1\n"
-      : "=&r"(vl)
-      : "r"(fill0), "r"(fill1), "r"(fill2), "r"(fill3)
-      : "memory");
+  asm volatile("vsetivli %0, 4, e32, m1, ta, ma\n"
+               "vmv.v.x v0, %1\n"
+               "vmv.v.x v8, %2\n"
+               "vmv.v.x v16, %3\n"
+               "vmv.v.x v24, %4\n"
+               "vadd.vi v0, v0, 1\n"
+               "vadd.vi v8, v8, 1\n"
+               "vadd.vi v16, v16, 1\n"
+               "vadd.vi v24, v24, 1\n"
+               "vadd.vi v0, v0, -1\n"
+               "vadd.vi v8, v8, -1\n"
+               "vadd.vi v16, v16, -1\n"
+               "vadd.vi v24, v24, -1\n"
+               : "=&r"(vl)
+               : "r"(fill0), "r"(fill1), "r"(fill2), "r"(fill3)
+               : "memory");
 
   (void)vl;
 }
@@ -247,15 +241,15 @@ int rvv_probe_validate_registers(int fill_value) {
   reg_t lane2 = 0;
   reg_t lane3 = 0;
 
-  asm volatile(
-      "vsetivli %0, 4, e32, m1, ta, ma\n"
-      "vmv.x.s %1, v0\n"
-      "vmv.x.s %2, v8\n"
-      "vmv.x.s %3, v16\n"
-      "vmv.x.s %4, v24\n"
-      : "=&r"(vl), "=&r"(lane0), "=&r"(lane1), "=&r"(lane2), "=&r"(lane3)
-      :
-      : "memory");
+  asm volatile("vsetivli %0, 4, e32, m1, ta, ma\n"
+               "vmv.x.s %1, v0\n"
+               "vmv.x.s %2, v8\n"
+               "vmv.x.s %3, v16\n"
+               "vmv.x.s %4, v24\n"
+               : "=&r"(vl), "=&r"(lane0), "=&r"(lane1), "=&r"(lane2),
+                 "=&r"(lane3)
+               :
+               : "memory");
 
   if (vl != RVV_TEST_VECTOR_LANES) {
     return -1;
@@ -307,10 +301,18 @@ void matvec_rvv_kernel_range(int worker_id, int begin, int end, void *arg) {
   (void)arg;
 }
 
-reg_t rvv_probe_expected_lane1(int fill_value) { return (reg_t)fill_value; }
-reg_t rvv_probe_expected_lane2(int fill_value) { return (reg_t)fill_value; }
-reg_t rvv_probe_expected_lane3(int fill_value) { return (reg_t)fill_value; }
-void rvv_probe_seed_registers(int fill_value) { (void)fill_value; }
+reg_t rvv_probe_expected_lane1(int fill_value) {
+  return (reg_t)fill_value;
+}
+reg_t rvv_probe_expected_lane2(int fill_value) {
+  return (reg_t)fill_value;
+}
+reg_t rvv_probe_expected_lane3(int fill_value) {
+  return (reg_t)fill_value;
+}
+void rvv_probe_seed_registers(int fill_value) {
+  (void)fill_value;
+}
 int rvv_probe_validate_registers(int fill_value) {
   (void)fill_value;
   return -1;

@@ -105,8 +105,20 @@ def stage_filesystems(
 
     bootfs_image = work_dir / "task-k1-bootfs.ext4"
     rootfs_image = work_dir / "task-k1-rootfs.ext4"
-    build_ext4_image(bootfs_tree, bootfs_image, layout.bootfs.label, layout.bootfs.size, config.mke2fs)
-    build_ext4_image(rootfs_tree, rootfs_image, layout.rootfs.label, layout.rootfs.size, config.mke2fs)
+    build_ext4_image(
+        bootfs_tree,
+        bootfs_image,
+        layout.bootfs.label,
+        layout.bootfs.size,
+        config.mke2fs,
+    )
+    build_ext4_image(
+        rootfs_tree,
+        rootfs_image,
+        layout.rootfs.label,
+        layout.rootfs.size,
+        config.mke2fs,
+    )
 
     base_env_size, base_env_items = parse_uboot_env(config.base_env)
     env_overrides = parse_text_env(config.env_template)

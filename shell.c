@@ -1,8 +1,25 @@
 #include "task_runtime.h"
 #include "user_api.h"
 
-static int shell_arg_is(char **argv, int argc, int index, const char *expected) {
+static int shell_arg_is(char **argv, int argc, int index,
+                        const char *expected) {
   return index < argc && util_str_eq(argv[index], expected);
+}
+
+static void shell_copy_text(char *dst, unsigned int cap, unsigned int *pos,
+                            const char *src) {
+  unsigned int cursor = pos != NULL ? *pos : 0U;
+  unsigned int i = 0U;
+
+  if (dst == NULL || cap == 0U || pos == NULL || src == NULL) {
+    return;
+  }
+
+  while (src[i] != '\0' && cursor + 1U < cap) {
+    dst[cursor++] = src[i++];
+  }
+  dst[cursor] = '\0';
+  *pos = cursor;
 }
 
 static int parse_words(char *line, char *argv[], int max_args) {
@@ -102,14 +119,21 @@ static void shell_print_usage(const char *topic) {
   }
 }
 
-static void print_prompt(void) {
+static void build_prompt(char *buf, unsigned int cap) {
   char cwd[MEMFS_PATH_MAX];
+  unsigned int pos = 0U;
 
+  if (buf == NULL || cap == 0U) {
+    return;
+  }
   if (getcwd(cwd, sizeof(cwd)) != 0) {
     cwd[0] = '/';
     cwd[1] = '\0';
   }
-  printf("[%s] musepi$ ", cwd);
+  buf[0] = '\0';
+  shell_copy_text(buf, cap, &pos, "[");
+  shell_copy_text(buf, cap, &pos, cwd);
+  shell_copy_text(buf, cap, &pos, "] musepi$ ");
 }
 
 static void shell_cmd_ps(void) {
@@ -122,9 +146,9 @@ static void shell_cmd_ps(void) {
   }
   puts("pid  ppid state   prio flags exit name");
   for (int i = 0; i < count; i++) {
-    printf("%-4d %-4d %-7s %-4d 0x%02x %-4d %s\n", infos[i].pid,
-           infos[i].ppid, shell_state_name(infos[i].state), infos[i].priority,
-           infos[i].flags, infos[i].exit_status, infos[i].name);
+    printf("%-4d %-4d %-7s %-4d 0x%02x %-4d %s\n", infos[i].pid, infos[i].ppid,
+           shell_state_name(infos[i].state), infos[i].priority, infos[i].flags,
+           infos[i].exit_status, infos[i].name);
   }
 }
 
@@ -223,19 +247,21 @@ static void shell_cmd_run_program(const char *prog, int argc, char *argv[]) {
 static void shell_show_banner(void) {
   puts("MusePi shell ready");
   puts("type 'help' for commands");
-  puts("editing: Backspace, Ctrl-U clear line, Ctrl-W erase word, Ctrl-L clear");
+  puts(
+      "editing: Backspace, Ctrl-U clear line, Ctrl-W erase word, Ctrl-L clear");
 }
 
 static void task_shell(void) {
   char line[128];
+  char prompt[MEMFS_PATH_MAX + 16];
   char *argv[PROC_MAX_ARGS];
 
   shell_show_banner();
   while (1) {
     int argc;
 
-    print_prompt();
-    if (read_line(line, sizeof(line)) < 0) {
+    build_prompt(prompt, sizeof(prompt));
+    if (read_line(prompt, line, sizeof(line)) < 0) {
       puts("read error");
       continue;
     }

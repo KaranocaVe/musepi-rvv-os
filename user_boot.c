@@ -57,7 +57,8 @@ static enum user_mode normalize_mode(enum user_mode mode) {
 static void emit_ready_banner(enum user_mode mode) {
   kprintf("firstos-rvv ready profile=%s harts=%d rvv=%s mode=%s policy=%s\n",
           TASK_PROFILE_NAME, (int)PLATFORM_ACTIVE_HARTS, rvv_status(),
-          mode_name(mode), sched_policy_name(user_runtime_select_sched_policy()));
+          mode_name(mode),
+          sched_policy_name(user_runtime_select_sched_policy()));
 }
 
 static void emit_mode_armed(enum user_mode mode) {
@@ -68,13 +69,15 @@ static void emit_mode_armed(enum user_mode mode) {
   }
 #ifdef CONFIG_RVV
   if (mode == USER_MODE_HPC_SMOKE) {
-    kprintf("hpc bench armed profile=%s mode=hpc workers=%d worker_prio=%d launcher_prio=%d timers=off\n",
+    kprintf("hpc bench armed profile=%s mode=hpc workers=%d worker_prio=%d "
+            "launcher_prio=%d timers=off\n",
             TASK_PROFILE_NAME, HPC_SMOKE_WORKERS, HPC_WORKER_PRIORITY,
             HPC_LAUNCHER_PRIORITY);
     return;
   }
   if (mode == USER_MODE_SCHED_COMPARE) {
-    kprintf("sched compare armed profile=%s mode=sched-compare vector_tasks=%d scalar_tasks=%d phases=%d timers=off\n",
+    kprintf("sched compare armed profile=%s mode=sched-compare vector_tasks=%d "
+            "scalar_tasks=%d phases=%d timers=off\n",
             TASK_PROFILE_NAME, 9, 3, 2);
     return;
   }
@@ -84,11 +87,12 @@ static void emit_mode_armed(enum user_mode mode) {
           TASK_PROFILE_NAME);
 }
 
-void user_runtime_create_task_or_panic(task_entry_t entry, uint32_t priority,
-                                       uint32_t flags) {
+int user_runtime_create_task_or_panic(task_entry_t entry, uint32_t priority,
+                                      uint32_t flags) {
   if (task_create_with_flags(entry, priority, flags) != 0) {
     panic("task_create failed");
   }
+  return 0;
 }
 
 void os_main(void) {
@@ -130,8 +134,8 @@ void os_main(void) {
       panic("unsupported user mode");
     }
 
-    if (proc_spawn_init_image(spawn_path, spawn_name, spawn_priority, spawn_flags,
-                              0, NULL) < 0) {
+    if (proc_spawn_init_image(spawn_path, spawn_name, spawn_priority,
+                              spawn_flags, 0, NULL) < 0) {
       panic("spawn mode program");
     }
   }

@@ -35,7 +35,9 @@ def parse_args() -> BuildConfig:
     parser.add_argument("--opensbi", required=True)
     parser.add_argument("--uboot", required=True)
     parser.add_argument("--image-size-mb", type=int, default=512)
-    parser.add_argument("--mke2fs", default=shutil.which("mke2fs") or "/opt/homebrew/bin/mke2fs")
+    parser.add_argument(
+        "--mke2fs", default=shutil.which("mke2fs") or "/opt/homebrew/bin/mke2fs"
+    )
     args = parser.parse_args()
     return BuildConfig(
         out_dir=Path(args.out_dir),
@@ -171,7 +173,9 @@ def build(config: BuildConfig) -> Path:
     out_parent.mkdir(parents=True, exist_ok=True)
     gpt = build_gpt_image(layout)
 
-    with TemporaryDirectory(dir=out_parent, prefix=f".{config.out_dir.name}.tmp.") as temp_root:
+    with TemporaryDirectory(
+        dir=out_parent, prefix=f".{config.out_dir.name}.tmp."
+    ) as temp_root:
         stage_out_dir = Path(temp_root) / config.out_dir.name
         stage_out_dir.mkdir()
 

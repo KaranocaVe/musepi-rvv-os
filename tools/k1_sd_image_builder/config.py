@@ -136,16 +136,27 @@ class ImageLayout:
                     f"partition {previous.name} overlaps the {current.name} partition"
                 )
 
-        if self.fsbl.offset != self.fsbl_part.offset or self.fsbl.max_size > self.fsbl_part.size:
+        if (
+            self.fsbl.offset != self.fsbl_part.offset
+            or self.fsbl.max_size > self.fsbl_part.size
+        ):
             raise ValueError("FSBL raw layout does not match the fsbl GPT partition")
-        if self.env.offset != self.env_part.offset or self.env.max_size > self.env_part.size:
+        if (
+            self.env.offset != self.env_part.offset
+            or self.env.max_size > self.env_part.size
+        ):
             raise ValueError("env raw layout does not match the env GPT partition")
         if (
             self.opensbi.offset != self.opensbi_part.offset
             or self.opensbi.max_size > self.opensbi_part.size
         ):
-            raise ValueError("OpenSBI raw layout does not match the opensbi GPT partition")
-        if self.uboot.offset != self.uboot_part.offset or self.uboot.max_size > self.uboot_part.size:
+            raise ValueError(
+                "OpenSBI raw layout does not match the opensbi GPT partition"
+            )
+        if (
+            self.uboot.offset != self.uboot_part.offset
+            or self.uboot.max_size > self.uboot_part.size
+        ):
             raise ValueError("U-Boot raw layout does not match the uboot GPT partition")
 
         if self.rootfs.size < MIN_ROOTFS_SIZE:
@@ -157,7 +168,9 @@ class ImageLayout:
             first_lba = self.partition_first_lba(partition)
             last_lba = self.partition_last_lba(partition)
             if first_lba < self.first_usable_lba:
-                raise ValueError(f"partition {partition.name} starts before first usable LBA")
+                raise ValueError(
+                    f"partition {partition.name} starts before first usable LBA"
+                )
             if last_lba > self.last_usable_lba:
                 raise ValueError(f"partition {partition.name} exceeds last usable LBA")
 
@@ -262,7 +275,9 @@ def validate_and_resolve_config(config: BuildConfig) -> BuildConfig:
     if mke2fs is None:
         candidate = Path(resolved.mke2fs).expanduser()
         if not candidate.is_file() or not os.access(candidate, os.X_OK):
-            raise FileNotFoundError(f"mke2fs not found or not executable: {resolved.mke2fs}")
+            raise FileNotFoundError(
+                f"mke2fs not found or not executable: {resolved.mke2fs}"
+            )
         mke2fs = str(candidate.resolve())
 
     return replace(resolved, mke2fs=mke2fs)

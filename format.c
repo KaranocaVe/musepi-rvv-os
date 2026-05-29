@@ -8,73 +8,149 @@ static void buffer_putc(char *out, size_t capacity, size_t pos, char ch) {
   }
 }
 
-static size_t emit_string(char *out, size_t capacity, size_t pos,
-                          const char *text) {
-  const char *s = text != NULL ? text : "(null)";
+static size_t span_length(const char *text) {
+  size_t len = 0U;
 
-  while (*s != '\0') {
-    buffer_putc(out, capacity, pos, *s);
-    pos++;
-    s++;
+  while (text != NULL && text[len] != '\0') {
+    len++;
   }
+  return len;
+}
 
+static size_t emit_span(char *out, size_t capacity, size_t pos,
+                        const char *text, size_t len) {
+  for (size_t i = 0U; i < len; i++) {
+    buffer_putc(out, capacity, pos, text[i]);
+    pos++;
+  }
   return pos;
 }
 
-static size_t emit_decimal(char *out, size_t capacity, size_t pos, long value) {
-  unsigned long magnitude;
-  char digits[20];
-  int count = 0;
-
-  if (value < 0) {
-    buffer_putc(out, capacity, pos, '-');
+static size_t emit_padding(char *out, size_t capacity, size_t pos, char pad,
+                           size_t count) {
+  for (size_t i = 0U; i < count; i++) {
+    buffer_putc(out, capacity, pos, pad);
     pos++;
-    magnitude = 0UL - (unsigned long)value;
-  } else {
-    magnitude = (unsigned long)value;
+  }
+  return pos;
+}
+
+static size_t emit_padded(char *out, size_t capacity, size_t pos,
+                          const char *prefix, size_t prefix_len,
+                          const char *body, size_t body_len, int width,
+                          int left_align, int zero_pad) {
+  size_t total_len = prefix_len + body_len;
+  size_t pad_len = 0U;
+
+  if (width > 0 && (size_t)width > total_len) {
+    pad_len = (size_t)width - total_len;
+  }
+
+  if (left_align) {
+    pos = emit_span(out, capacity, pos, prefix, prefix_len);
+    pos = emit_span(out, capacity, pos, body, body_len);
+    return emit_padding(out, capacity, pos, ' ', pad_len);
+  }
+
+  if (!zero_pad) {
+    pos = emit_padding(out, capacity, pos, ' ', pad_len);
+    pos = emit_span(out, capacity, pos, prefix, prefix_len);
+    return emit_span(out, capacity, pos, body, body_len);
+  }
+
+  pos = emit_span(out, capacity, pos, prefix, prefix_len);
+  pos = emit_padding(out, capacity, pos, '0', pad_len);
+  return emit_span(out, capacity, pos, body, body_len);
+}
+
+static size_t emit_string(char *out, size_t capacity, size_t pos,
+                          const char *text, int width, int left_align) {
+  const char *s = text != NULL ? text : "(null)";
+  size_t len = span_length(s);
+
+  return emit_padded(out, capacity, pos, "", 0U, s, len, width, left_align, 0);
+}
+
+static size_t format_unsigned_value(char *digits, uint64_t value,
+                                    unsigned int base, int fixed_width) {
+  static const char alphabet[] = "0123456789abcdef";
+  char reversed[32];
+  size_t count = 0U;
+
+  if (base < 2U || base > 16U) {
+    digits[0] = '?';
+    return 1U;
   }
 
   do {
-    digits[count++] = (char)('0' + (magnitude % 10UL));
-    magnitude /= 10UL;
-  } while (magnitude != 0UL);
+    reversed[count++] = alphabet[value % (uint64_t)base];
+    value /= (uint64_t)base;
+  } while (value != 0U && count < sizeof(reversed));
 
-  while (count > 0) {
-    count--;
-    buffer_putc(out, capacity, pos, digits[count]);
-    pos++;
+  while ((int)count < fixed_width && count < sizeof(reversed)) {
+    reversed[count++] = '0';
   }
 
-  return pos;
+  for (size_t i = 0U; i < count; i++) {
+    digits[i] = reversed[count - 1U - i];
+  }
+  return count;
 }
 
-static size_t emit_hex(char *out, size_t capacity, size_t pos,
-                       unsigned long value, int with_prefix) {
-  int width = (int)(sizeof(unsigned long) * 2U);
+static size_t emit_unsigned(char *out, size_t capacity, size_t pos,
+                            uint64_t value, unsigned int base, int with_prefix,
+                            int fixed_width, int width, int left_align,
+                            int zero_pad) {
+  char digits[32];
+  char prefix[2];
+  size_t prefix_len = 0U;
+  size_t body_len = format_unsigned_value(digits, value, base, fixed_width);
 
   if (with_prefix) {
-    buffer_putc(out, capacity, pos, '0');
-    pos++;
-    buffer_putc(out, capacity, pos, 'x');
-    pos++;
+    prefix[0] = '0';
+    prefix[1] = (base == 16U) ? 'x' : '?';
+    prefix_len = 2U;
   }
 
-  for (int i = width - 1; i >= 0; i--) {
-    unsigned long digit = (value >> (i * 4)) & 0xFUL;
-    char ch = (digit < 10UL) ? (char)('0' + digit)
-                             : (char)('a' + digit - 10UL);
+  return emit_padded(out, capacity, pos, prefix, prefix_len, digits, body_len,
+                     width, left_align, zero_pad);
+}
 
-    buffer_putc(out, capacity, pos, ch);
-    pos++;
+static size_t emit_signed(char *out, size_t capacity, size_t pos,
+                          long long value, int width, int left_align,
+                          int zero_pad) {
+  char digits[32];
+  char sign_prefix[1];
+  size_t prefix_len = 0U;
+  uint64_t magnitude;
+  size_t body_len;
+
+  if (value < 0) {
+    sign_prefix[0] = '-';
+    prefix_len = 1U;
+    magnitude = 0ULL - (uint64_t)value;
+  } else {
+    magnitude = (uint64_t)value;
   }
 
-  return pos;
+  body_len = format_unsigned_value(digits, magnitude, 10U, 0);
+  return emit_padded(out, capacity, pos, sign_prefix, prefix_len, digits,
+                     body_len, width, left_align, zero_pad);
+}
+
+static int parse_width(const char **cursor) {
+  int width = 0;
+
+  while (**cursor >= '0' && **cursor <= '9') {
+    width = width * 10 + (**cursor - '0');
+    (*cursor)++;
+  }
+  return width;
 }
 
 int vsnprintf(char *out, size_t capacity, const char *fmt, va_list args) {
-  int in_format = 0;
-  int use_long = 0;
   size_t pos = 0;
+  const char *cursor = fmt;
 
   if (fmt == NULL) {
     if (out != NULL && capacity > 0U) {
@@ -83,76 +159,103 @@ int vsnprintf(char *out, size_t capacity, const char *fmt, va_list args) {
     return 0;
   }
 
-  for (; *fmt != '\0'; fmt++) {
-    if (!in_format) {
-      if (*fmt == '%') {
-        in_format = 1;
-      } else {
-        buffer_putc(out, capacity, pos, *fmt);
-        pos++;
-      }
+  while (*cursor != '\0') {
+    int left_align = 0;
+    int zero_pad = 0;
+    int width = 0;
+    int length = 0;
+    char spec;
+
+    if (*cursor != '%') {
+      buffer_putc(out, capacity, pos, *cursor);
+      pos++;
+      cursor++;
       continue;
     }
 
-    switch (*fmt) {
-    case 'l':
-      use_long = 1;
+    cursor++;
+    if (*cursor == '\0') {
+      buffer_putc(out, capacity, pos, '%');
+      pos++;
       break;
+    }
+
+    while (*cursor == '-' || *cursor == '0') {
+      if (*cursor == '-') {
+        left_align = 1;
+      } else if (*cursor == '0') {
+        zero_pad = 1;
+      }
+      cursor++;
+    }
+    width = parse_width(&cursor);
+    while (*cursor == 'l') {
+      if (length < 2) {
+        length++;
+      }
+      cursor++;
+    }
+    if (left_align) {
+      zero_pad = 0;
+    }
+    if (*cursor == '\0') {
+      buffer_putc(out, capacity, pos, '%');
+      pos++;
+      break;
+    }
+
+    spec = *cursor++;
+    switch (spec) {
     case 'p':
-      pos = emit_hex(out, capacity, pos, va_arg(args, unsigned long), 1);
-      in_format = 0;
-      use_long = 0;
+      pos = emit_unsigned(out, capacity, pos, va_arg(args, unsigned long), 16U,
+                          1, (int)(sizeof(unsigned long) * 2U), width,
+                          left_align, zero_pad);
       break;
     case 'x':
-      pos = emit_hex(out, capacity, pos,
-                     use_long ? va_arg(args, unsigned long)
-                              : (unsigned long)va_arg(args, int),
-                     0);
-      in_format = 0;
-      use_long = 0;
+      pos = emit_unsigned(out, capacity, pos,
+                          length >= 2 ? va_arg(args, unsigned long long)
+                          : length == 1
+                              ? va_arg(args, unsigned long)
+                              : (unsigned long long)va_arg(args, unsigned int),
+                          16U, 0, 0, width, left_align, zero_pad);
+      break;
+    case 'u':
+      pos = emit_unsigned(out, capacity, pos,
+                          length >= 2 ? va_arg(args, unsigned long long)
+                          : length == 1
+                              ? va_arg(args, unsigned long)
+                              : (unsigned long long)va_arg(args, unsigned int),
+                          10U, 0, 0, width, left_align, zero_pad);
       break;
     case 'd':
-      pos =
-          emit_decimal(out, capacity, pos,
-                       use_long ? va_arg(args, long) : (long)va_arg(args, int));
-      in_format = 0;
-      use_long = 0;
+      pos = emit_signed(out, capacity, pos,
+                        length >= 2   ? va_arg(args, long long)
+                        : length == 1 ? va_arg(args, long)
+                                      : (long long)va_arg(args, int),
+                        width, left_align, zero_pad);
       break;
     case 's':
-      pos = emit_string(out, capacity, pos, va_arg(args, const char *));
-      in_format = 0;
-      use_long = 0;
+      pos = emit_string(out, capacity, pos, va_arg(args, const char *), width,
+                        left_align);
       break;
-    case 'c':
-      buffer_putc(out, capacity, pos, (char)va_arg(args, int));
-      pos++;
-      in_format = 0;
-      use_long = 0;
+    case 'c': {
+      char ch = (char)va_arg(args, int);
+
+      pos = emit_padded(out, capacity, pos, "", 0U, &ch, 1U, width, left_align,
+                        0);
       break;
+    }
     case '%':
       buffer_putc(out, capacity, pos, '%');
       pos++;
-      in_format = 0;
-      use_long = 0;
       break;
     default:
       buffer_putc(out, capacity, pos, '%');
       pos++;
-      if (use_long) {
-        buffer_putc(out, capacity, pos, 'l');
-        pos++;
-      }
-      buffer_putc(out, capacity, pos, *fmt);
+      buffer_putc(out, capacity, pos, spec);
       pos++;
-      in_format = 0;
-      use_long = 0;
       break;
     }
-  }
-
-  if (in_format) {
-    buffer_putc(out, capacity, pos, '%');
-    pos++;
   }
 
   if (out != NULL && capacity > 0U) {

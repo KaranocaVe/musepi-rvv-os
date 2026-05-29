@@ -37,10 +37,14 @@ static inline ptr_t align_down_word(ptr_t value, ptr_t alignment) {
 }
 
 // 把堆内地址解释为机器字边界标记指针。
-static inline ptr_t *heap_word(ptr_t address) { return (ptr_t *)address; }
+static inline ptr_t *heap_word(ptr_t address) {
+  return (ptr_t *)address;
+}
 
 // 读取内存块头部标记。
-static inline ptr_t block_tag(ptr_t block) { return *heap_word(block); }
+static inline ptr_t block_tag(ptr_t block) {
+  return *heap_word(block);
+}
 
 // 返回内存块大小，不包含 used 标志位。
 static inline ptr_t block_size(ptr_t block) {
@@ -76,8 +80,7 @@ static inline ptr_t block_prev(ptr_t block) {
 
   ptr_t prev_size = *heap_word(block - BLOCK_TAG_SIZE) & ~BLOCK_USED_FLAG;
 
-  if (prev_size < BLOCK_OVERHEAD ||
-      prev_size > (block - g_heap_start)) {
+  if (prev_size < BLOCK_OVERHEAD || prev_size > (block - g_heap_start)) {
     return 0;
   }
 

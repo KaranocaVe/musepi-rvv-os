@@ -1,18 +1,20 @@
 #include "task_runtime.h"
 #include "user_api.h"
 
-static void userprog_spawn_worker_or_panic(task_entry_t entry,
-                                           uint32_t priority,
-                                           uint32_t flags) {
-  extern void user_program_main(void);
-  reg_t entry_offset;
+static int userprog_spawn_worker_or_panic(task_entry_t entry, uint32_t priority,
+                                          uint32_t flags) {
+  extern void _start(void);
+  long entry_offset;
+  int pid;
 
-  entry_offset = (reg_t)entry - (reg_t)user_program_main;
-  if (spawn_self_image_offset(entry_offset, "worker", priority, flags, 0, NULL) <
-      0) {
+  entry_offset = (long)((ptr_t)entry - (ptr_t)_start);
+  pid =
+      spawn_self_image_offset(entry_offset, "worker", priority, flags, 0, NULL);
+  if (pid < 0) {
     puts("schedcmp failed");
     proc_exit(-1);
   }
+  return pid;
 }
 
 #ifdef CONFIG_RVV
