@@ -68,6 +68,7 @@ static enum sched_policy g_sched_policy = SCHED_POLICY_BASELINE;
 static int g_smoke_stats_emitted = 0;
 static uint8_t g_last_task_was_vector[MAXNUM_CPU];
 static uint8_t g_vector_bias_streak[MAXNUM_CPU];
+static volatile unsigned long g_sched_idle_kick_mask = 0UL;
 static volatile uint32_t g_user_code_generation = 0U;
 static uint32_t g_user_code_seen_generation[MAXNUM_CPU];
 // 抽奖调度的伪随机状态受 g_sched_lock 保护。
@@ -288,7 +289,25 @@ static int sched_task_matches_live_rvv_hart_locked(int task_id, reg_t hart) {
 // hart 无可运行任务时进入的低功耗空闲循环。
 static void idle_hart_loop(void) {
   while (1) {
-    asm volatile("nop");
+    asm volatile("wfi");
+  }
+}
+
+static void sched_queue_idle_kick_locked(void) {
+  unsigned long hart_mask = 0UL;
+  reg_t self = r_tp();
+
+  for (int hart = 0; hart < MAXNUM_CPU; hart++) {
+    if ((reg_t)hart == self) {
+      continue;
+    }
+    if (g_current_task[hart] == -1) {
+      hart_mask |= (1UL << hart);
+    }
+  }
+
+  if (hart_mask != 0UL) {
+    g_sched_idle_kick_mask |= hart_mask;
   }
 }
 
@@ -352,6 +371,7 @@ static void ready_queue_push_back(int task_id) {
   queue->tail = task_id;
   queue->task_count++;
   task->in_ready_queue = 1;
+  sched_queue_idle_kick_locked();
 }
 
 // 前台任务可能不在队头，因此需要支持从队列中间摘除。
@@ -976,6 +996,14 @@ void sched_lock(void) {
 
 void sched_unlock(void) {
   spin_unlock(&g_sched_lock);
+  {
+    unsigned long hart_mask =
+        __sync_lock_test_and_set(&g_sched_idle_kick_mask, 0UL);
+
+    if (hart_mask != 0UL) {
+      (void)sbi_send_ipi(hart_mask, 0UL);
+    }
+  }
 }
 
 // 初始化调度器全局状态，并初始化当前 hart 的本地调度状态。
@@ -1009,6 +1037,7 @@ void sched_init(void) {
   g_task_count = 0;
   scheduler_stats_reset(&g_scheduler_stats);
   g_sched_policy = SCHED_POLICY_BASELINE;
+  g_sched_idle_kick_mask = 0UL;
   g_lottery_state = 0x13572468U;
   g_preemption_enabled = 0;
   proc_init();
