@@ -1,7 +1,7 @@
 {
   "sources": {
-    "bench_log": "/Users/karanocave/Code/MusePiPro/serial-2026-05-28-225518.log",
-    "system_log": "/Users/karanocave/Code/MusePiPro/serial-2026-05-28-170214.log"
+    "bench_log": "/Users/karanocave/Downloads/musepi-rvv-os/report-logs/serial-2026-05-28-225518.log",
+    "system_log": "/Users/karanocave/Downloads/musepi-rvv-os/report-logs/serial-2026-05-28-170214.log"
   },
   "bench_rows": [
     {
