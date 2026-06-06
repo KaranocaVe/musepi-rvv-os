@@ -138,15 +138,66 @@ The repository includes report assets and selected logs used to support the
 final claims:
 
 - board photos in [`report-assets/`](./report-assets/)
-- benchmark and profiler figures in [`report-assets/`](./report-assets/)
+- benchmark and profiler figures in [`report-assets/en/`](./report-assets/en/)
+  (English) and [`report-assets/`](./report-assets/) (Chinese)
 - selected serial logs in [`report-logs/`](./report-logs/)
 
-Representative artifacts include:
+### Performance overview
 
-- [`report-assets/bench-overview.png`](./report-assets/bench-overview.png)
-- [`report-assets/pmu-per-hart.png`](./report-assets/pmu-per-hart.png)
+The figures below are regenerated from the K1 board serial logs. The
+generator script lives at
+[`report-assets/gen_report_figures.py`](./report-assets/gen_report_figures.py)
+and accepts `--lang zh` (default, written to `report-assets/`) or
+`--lang en` (written to `report-assets/en/`).
+
+#### Benchmark cycles and speedup
+
+Median cycles per kernel for the three implementations (`scalar`, `rvv`,
+`parallel-rvv`), and the speedup of `rvv` and `parallel-rvv` against the
+`scalar` baseline. RVV consistently wins on every kernel; `parallel-rvv`
+only beats scalar on the larger `matvec` workload.
+
+![Benchmark overview](./report-assets/en/bench-overview.png)
+
+#### parallel-rvv speedup over scalar
+
+Same data, with the per-kernel `parallel-rvv` speedup sorted ascending. The
+dashed line marks the `1×` scalar-parity point. The figure highlights the
+workload dependence of the parallel runtime: only `matvec` benefits at
+the current board settings.
+
+![parallel-rvv speedup](./report-assets/en/bench-parallel-cycles.png)
+
+#### Vector-aware scheduling
+
+Comparison between the `baseline` and `vector-aware` scheduling policies.
+The vector-aware policy reduces mixed switches by 73.0%, vector switches
+by 54.6%, and total scheduler cycles by 32.1%.
+
+![Vector-aware scheduling](./report-assets/en/sched-compare.png)
+
+#### Per-hart PMU counters
+
+Branch misses, icache misses, dcache misses, and backend stalls after a
+fresh `prof reset`. `hart7` is the busy front-end core during the
+interactive workload, and the per-metric panels avoid the order-of-magnitude
+compression that a single combined panel would produce.
+
+![Per-hart PMU](./report-assets/en/pmu-per-hart.png)
+
+### Source artifacts
+
+- [`report-assets/en/bench-overview.png`](./report-assets/en/bench-overview.png)
+- [`report-assets/en/bench-parallel-cycles.png`](./report-assets/en/bench-parallel-cycles.png)
+- [`report-assets/en/sched-compare.png`](./report-assets/en/sched-compare.png)
+- [`report-assets/en/pmu-per-hart.png`](./report-assets/en/pmu-per-hart.png)
 - [`report-logs/serial-2026-05-28-170214.log`](./report-logs/serial-2026-05-28-170214.log)
+  (system log: `sched-compare-summary` and `prof-hart`)
 - [`report-logs/serial-2026-05-28-225518.log`](./report-logs/serial-2026-05-28-225518.log)
+  (HPC benchmark log: `benchmark-table`)
+
+SVG vector copies of all four figures are also available alongside the PNG
+files.
 
 ## Current Scope and Limitations
 
